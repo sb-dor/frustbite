@@ -14,6 +14,11 @@ through WebAssembly on the web.
 
 Full documentation: <https://sb-dor.github.io/frustbite/>.
 
+New to audio, Rust or FFI? The [developer guide](https://github.com/sb-dor/frustbite/blob/main/docs/DEVELOPER_GUIDE.md)
+([на русском](https://github.com/sb-dor/frustbite/blob/main/docs/DEVELOPER_GUIDE.ru.md)) explains how frustbite works inside, step by step: the
+Rust core, how Dart calls it, the build hook, the web build, tests and
+releases.
+
 ## Why frustbite
 
 Playing audio in Flutter is easy, but doing anything else with it is not:
