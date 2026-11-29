@@ -28,6 +28,9 @@ enum FrustbiteErrorCode {
   /// A scalar parameter is out of range.
   invalidParameter(6),
 
+  /// Encoding the audio failed.
+  encodingError(7),
+
   /// An unclassified error occurred.
   unknown(99);
 
@@ -62,7 +65,10 @@ enum FrustbiteContainer {
   mkv(5),
 
   /// Raw AAC in ADTS frames.
-  adts(6);
+  adts(6),
+
+  /// Apple Core Audio Format.
+  caf(7);
 
   const FrustbiteContainer(this.value);
 

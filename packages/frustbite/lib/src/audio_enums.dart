@@ -61,6 +61,8 @@ extension AudioContainerWire on AudioContainer {
         FrustbiteContainer.wav => AudioContainer.wav,
         FrustbiteContainer.mkv => AudioContainer.mkv,
         FrustbiteContainer.adts => AudioContainer.adts,
+        // TEMPORARY (Task 5 adds AudioContainer.caf).
+        FrustbiteContainer.caf => throw UnsupportedError('CAF container'),
       };
 }
 

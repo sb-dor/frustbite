@@ -30,6 +30,8 @@ sealed class FrustbiteException implements Exception {
     FrustbiteErrorCode.invalidPointer =>
       'Invalid pointer (audio may have been disposed)',
     FrustbiteErrorCode.invalidParameter => 'Invalid parameter',
+    // TEMPORARY (Task 5 adds EncodingException).
+    FrustbiteErrorCode.encodingError => 'Failed to encode audio',
     FrustbiteErrorCode.unknown => 'An unknown error occurred',
   };
 }

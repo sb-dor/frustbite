@@ -10,7 +10,7 @@
 /**
  * ABI contract version. Increment for incompatible signatures, layouts, or IDs.
  */
-#define FRUSTBITE_ABI_VERSION 2
+#define FRUSTBITE_ABI_VERSION 3
 
 /**
  * Pass as `format` to detect the container from the content.
@@ -57,6 +57,10 @@ enum FrustbiteErrorCode
    * A scalar parameter is out of range.
    */
   FrustbiteErrorCode_InvalidParameter = 6,
+  /**
+   * Encoding the audio failed.
+   */
+  FrustbiteErrorCode_EncodingError = 7,
   /**
    * An unclassified error occurred.
    */
@@ -107,6 +111,10 @@ enum FrustbiteContainer
    * Raw AAC in ADTS frames.
    */
   FrustbiteContainer_Adts = 6,
+  /**
+   * Apple Core Audio Format.
+   */
+  FrustbiteContainer_Caf = 7,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -254,7 +262,7 @@ typedef struct FrustbiteAudioInfo {
   /**
    * Frames per channel, with encoder delay and padding trimmed as far as the container
    * allows:
-   * - exact: WAV, FLAC, MP3 with a LAME/Xing header, Vorbis, Ogg Opus and ALAC;
+   * - exact: WAV, FLAC, MP3 with a LAME/Xing header, Vorbis, Ogg Opus, CAF Opus and ALAC;
    * - includes the 1024-frame encoder priming: AAC in MP4 (m4a, from the mdhd duration
    *   without the edit list) and ADTS; decoding yields priming plus padding, so it is not
    *   exactly the number of playable frames;
@@ -455,6 +463,29 @@ FrustbiteErrorCode frustbite_render_wav(const struct FrustbiteAudio *audio,
                                         uint32_t format,
                                         uint8_t **out,
                                         size_t *out_len);
+
+/**
+ * Like `frustbite_render_wav`, but encodes the result in the format described by the JSON
+ * object `output` (`output_len` bytes; `{"format":"wav"|"flac"|"opus", ...}` with the format's
+ * own settings) instead of a `FrustbiteWavFormat`. On success `*out` receives `*out_len` bytes
+ * to release with `frustbite_free_bytes`. A malformed or invalid `output` gives
+ * `InvalidParameter`, an Opus output above 2 channels `UnsupportedFormat`, and a failing
+ * encoder `EncodingError`.
+ *
+ * # Safety
+ * As for `frustbite_render`; `output` must be valid for reads of `output_len` bytes (it may be
+ * null only when `output_len` is 0, which is an empty and so invalid description); `out` and
+ * `out_len` must be valid for a write.
+ */
+FrustbiteErrorCode frustbite_render_encoded(const struct FrustbiteAudio *audio,
+                                            const struct FrustbiteAudio *const *sources,
+                                            size_t sources_len,
+                                            const uint8_t *ops,
+                                            size_t ops_len,
+                                            const uint8_t *output,
+                                            size_t output_len,
+                                            uint8_t **out,
+                                            size_t *out_len);
 
 /**
  * Finds silent stretches: runs of at least `min_duration_ms` in which every channel stays
