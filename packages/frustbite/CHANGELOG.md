@@ -37,8 +37,10 @@ so an older native library is refused. Each library grows by about 0.4 MB.
   44.1 kHz resampled to 48 kHz. The result is now exactly
   `round(frames * newRate / oldRate)` frames.
 - CAF files recorded by `AVAudioRecorder` on iOS (no `chan` chunk, no
-  priming) open and decode. A truncated CAF does not decode in part: it is an
-  error.
+  priming) open and decode. An Opus CAF that is cut short (a partial download,
+  an interrupted recording) decodes the complete packets it holds, one with an
+  unknown `data` size (-1) decodes fully, and a header that claims more frames
+  than its packets hold reports what they hold.
 - `decode` reserves memory up front only for as much audio as the source's
   size could hold, so a small file whose header claims a huge length cannot
   make it commit a large buffer (it matters most on the web).

@@ -703,6 +703,7 @@ All files are in `native/src/`.
 | `flac_enc.rs` | FLAC encoder on `libflac-rs`: float samples → 16 or 24-bit integers with the same rounding and clamping as `wav.rs` |
 | `opus_enc.rs` | Opus encoder on `opus-pure`: resamples to 48 kHz, mono or stereo, Ogg through the `opus-pure` writer, CAF through `caf.rs` |
 | `caf.rs` | Opus in CAF: writes the layout that Apple's `afconvert` writes (and that plays on iOS) and reads it back |
+| `caf_view.rs` | an Opus CAF that is cut short, has an unknown `data` size (-1) or claims more frames than its packets hold is served to Symphonia's CAF demuxer as a consistent file: a new header for the packets that are really there, then the original audio bytes |
 | `silence.rs` | streaming silence search `detect_silence` (does not keep all the audio in memory) |
 | `wasm_alloc.rs` | wasm only: `frustbite_alloc`/`frustbite_dealloc` |
 

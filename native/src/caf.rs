@@ -332,52 +332,149 @@ mod tests {
         }
     }
 
+    /// Offset of the first audio byte (after the `data` chunk header and edit count).
+    fn payload_start(bytes: &[u8]) -> usize {
+        bytes.windows(4).position(|w| w == b"data").unwrap() + 12 + 4
+    }
+
+    /// Packet sizes from the `pakt` of a `write_caf` file.
+    fn packet_sizes(bytes: &[u8]) -> Vec<usize> {
+        let count = u64_at(bytes, PAKT_BODY) as usize;
+        let mut at = PAKT_SIZES;
+        (0..count)
+            .map(|_| varint(bytes, &mut at) as usize)
+            .collect()
+    }
+
+    /// Frames a file decodes to when only `kept` of its 960-frame packets are there.
+    fn kept_frames(kept: usize, valid: usize) -> usize {
+        (kept * 960).saturating_sub(312).min(valid)
+    }
+
     #[test]
-    fn caf_truncated_files_never_panic() {
+    fn caf_truncated_files_decode_the_complete_packets() {
         let bytes = caf_at_rate(48_000.0, 48_000);
-        // Every cut: inside the header chunks, inside `pakt`, inside `data`. A cut file is an
-        // error, or opens with no audio when the cut falls exactly before `data`; it is never
-        // decoded in part, because the CAF demuxer needs the whole `data` chunk.
+        let payload = payload_start(&bytes);
+        let sizes = packet_sizes(&bytes);
+        assert_eq!(sizes.len(), 2);
         for len in 0..bytes.len() {
-            match open_and_decode(&bytes[..len]) {
-                Ok(frames) => assert_eq!(frames, 0, "{len}"),
-                Err(code) => assert!(
-                    matches!(code, Code::UnsupportedFormat | Code::DecodingError),
-                    "{len}: {code:?}"
-                ),
+            let result = open_and_decode(&bytes[..len]);
+            if len < payload {
+                // Cut before the audio: an error, or an empty file.
+                match result {
+                    Ok(frames) => assert_eq!(frames, 0, "{len}"),
+                    Err(code) => assert!(
+                        matches!(code, Code::UnsupportedFormat | Code::DecodingError),
+                        "{len}: {code:?}"
+                    ),
+                }
+                continue;
             }
+            let available = len - payload;
+            let kept = if available >= sizes[0] + sizes[1] {
+                2
+            } else if available >= sizes[0] {
+                1
+            } else {
+                0
+            };
+            assert_eq!(result, Ok(kept_frames(kept, 960)), "{len}");
         }
     }
 
     #[test]
-    fn caf_packet_sizes_that_overrun_data_never_panic() {
+    fn caf_real_recording_cut_short_decodes_its_first_part() {
+        // A 3 s tone cut at 60 %: it decodes the complete packets before the cut, finite and
+        // loud, instead of failing.
+        let tone = FrustbiteAudio::open_file(format!("{FIXTURES}tone.wav"), None)
+            .unwrap()
+            .decode()
+            .unwrap();
+        let bytes = encode_opus(tone, &settings(OpusApplication::Audio, Some(1), 32_000)).unwrap();
+        let cut = &bytes[..bytes.len() * 6 / 10];
+        let decoded = FrustbiteAudio::open_memory(cut, None)
+            .unwrap()
+            .decode()
+            .unwrap();
+        let frames = decoded.frames();
+        assert!(frames > 48_000 && frames < 144_000, "{frames}");
+        assert_eq!((frames + 312) % 960, 0, "whole packets only: {frames}");
+        assert!(decoded.samples.iter().all(|s| s.is_finite()));
+        assert!(rms(&decoded.samples) > 0.1);
+        // The reported length agrees with what decodes.
+        let info = FrustbiteAudio::open_memory(cut, None)
+            .unwrap()
+            .info()
+            .unwrap();
+        assert_eq!(info.total_frames as usize, frames);
+    }
+
+    /// `bytes` with the `data` chunk size set to -1 (unknown).
+    fn with_unknown_data_size(mut bytes: Vec<u8>) -> Vec<u8> {
+        let at = payload_start(&bytes) - 4 - 8;
+        bytes[at..at + 8].copy_from_slice(&(-1i64).to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn caf_unknown_data_size_decodes() {
+        let bytes = with_unknown_data_size(caf_at_rate(48_000.0, 48_000));
+        assert_eq!(open_and_decode(&bytes), Ok(960));
+        // Cut short as well: the complete packets.
+        let sizes = packet_sizes(&bytes);
+        let cut = payload_start(&bytes) + sizes[0] + 1;
+        assert_eq!(open_and_decode(&bytes[..cut]), Ok(kept_frames(1, 960)));
+    }
+
+    #[test]
+    fn caf_packet_sizes_that_overrun_data_stop_at_the_data() {
         let mut bytes = caf_at_rate(48_000.0, 48_000);
         // Both packets are shorter than 128 bytes, so each size is one varint byte; claim the
-        // largest one-byte size for both, more than `data` holds.
+        // largest one-byte size for both, more than `data` holds. Only packets that fit in
+        // `data` are read: here the first.
         assert!(bytes[PAKT_SIZES] < 0x80 && bytes[PAKT_SIZES + 1] < 0x80);
         bytes[PAKT_SIZES] = 0x7F;
         bytes[PAKT_SIZES + 1] = 0x7F;
-        // The short reads are decoded as far as they go; the length stays the header's.
-        assert_eq!(open_and_decode(&bytes), Ok(960));
+        assert_eq!(open_and_decode(&bytes), Ok(kept_frames(1, 960)));
     }
 
     #[test]
     fn caf_lying_frame_count_decodes_what_is_there() {
-        // A header that claims far more frames than the packets hold: decoding stops at the
-        // real audio and does not try to allocate for the claim.
+        // A header that claims far more frames than the packets hold: the length is what the
+        // packets can hold, and decoding does not allocate for the claim.
         let mut bytes = caf_at_rate(48_000.0, 48_000);
         bytes[PAKT_VALID_FRAMES..PAKT_VALID_FRAMES + 8]
             .copy_from_slice(&(u64::MAX / 4).to_be_bytes());
         let audio = FrustbiteAudio::open_memory(&bytes, None).unwrap();
-        let decoded = audio.decode().unwrap();
         // Two packets of 960 frames, less the 312-frame pre-skip.
+        assert_eq!(audio.info().unwrap().total_frames, 2 * 960 - 312);
+        let decoded = audio.decode().unwrap();
         assert_eq!(decoded.frames(), 2 * 960 - 312);
-        // The up-front reservation is bounded by the 300-byte source, not the claim.
         assert!(
             decoded.samples.capacity() <= 1 << 16,
             "{}",
             decoded.samples.capacity()
         );
+    }
+
+    #[test]
+    fn caf_consistent_files_are_served_unchanged() {
+        // Apple's, iOS's and frustbite's own files need no repair: the view passes them through.
+        use std::io::Read;
+        for name in ["tone_apple.caf", "tone_apple_16k.caf", "ios_recorder.caf"] {
+            let bytes = std::fs::read(format!("{FIXTURES}{name}")).unwrap();
+            let mut out = Vec::new();
+            crate::caf_view::view(Box::new(std::io::Cursor::new(bytes.clone())))
+                .read_to_end(&mut out)
+                .unwrap();
+            assert_eq!(out, bytes, "{name}");
+        }
+        let ours = caf_at_rate(48_000.0, 48_000);
+        let mut out = Vec::new();
+        crate::caf_view::view(Box::new(std::io::Cursor::new(ours.clone())))
+            .read_to_end(&mut out)
+            .unwrap();
+        assert_eq!(out, ours);
     }
 
     #[test]

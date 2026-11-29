@@ -7,7 +7,7 @@ A pure-Dart audio library backed by a Rust crate through FFI and Dart build hook
 - `native/`: Rust crate (`staticlib` + `cdylib`).
   - `src/lib.rs`: crate entry; `src/ffi.rs`: C ABI; `src/error.rs`: `FrustbiteErrorCode`; `src/wasm_alloc.rs`: wasm32-only alloc/dealloc.
   - Editing: `src/edit.rs` (JSON operation list `Op`, `render`, rubato resampling), `src/wav.rs` (WAV writer, `FrustbiteWavFormat`), `src/silence.rs` (streaming `detect_silence`).
-  - Encoding: `src/encode.rs` (parses the output JSON and dispatches; behind `frustbite_render_encoded`), `src/flac_enc.rs` (FLAC through `libflac-rs`), `src/opus_enc.rs` (Opus through `opus-pure`; Ogg and CAF), `src/caf.rs` (writes and reads Opus in CAF).
+  - Encoding: `src/encode.rs` (parses the output JSON and dispatches; behind `frustbite_render_encoded`), `src/flac_enc.rs` (FLAC through `libflac-rs`), `src/opus_enc.rs` (Opus through `opus-pure`; Ogg and CAF), `src/caf.rs` (writes and reads Opus in CAF), `src/caf_view.rs` (serves a cut-short or unknown-size Opus CAF to Symphonia's CAF demuxer as a consistent file; wired into `AudioSource::open_stream`).
   - `include/frustbite.h`: generated C header.
   - `cbindgen.toml`, `rust-toolchain.toml`, `.cargo/config.toml`.
 - `packages/frustbite/`: the Dart package.

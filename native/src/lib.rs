@@ -2,6 +2,8 @@
 
 #[cfg(feature = "opus")]
 mod caf;
+#[cfg(feature = "opus")]
+mod caf_view;
 mod codecs;
 pub mod decode;
 pub mod edit;
