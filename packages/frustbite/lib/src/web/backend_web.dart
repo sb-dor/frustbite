@@ -137,6 +137,18 @@ final class BackendAudio {
     WavFormat format,
   ) => Future(() => renderWav(sources, ops, format));
 
+  Uint8List renderEncoded(
+    List<BackendAudio> sources,
+    Uint8List ops,
+    Uint8List output,
+  ) => _wasm.renderEncoded(_handle, _handles(sources), ops, output);
+
+  Future<Uint8List> renderEncodedAsync(
+    List<BackendAudio> sources,
+    Uint8List ops,
+    Uint8List output,
+  ) => Future(() => renderEncoded(sources, ops, output));
+
   List<SilenceRange> detectSilence(double thresholdDb, int minDurationMs) =>
       _wasm.detectSilence(_handle, thresholdDb, minDurationMs);
 
@@ -163,7 +175,8 @@ final class BackendAudio {
 }
 
 const _noSave =
-    'saveWav is unavailable on the web; use toWav and hand the bytes to the '
+    'saveWav, saveAs and their async forms are unavailable on the web; use '
+    'toWav or encode and hand the bytes to the '
     'browser (a download or an upload)';
 
 const _noFiles =

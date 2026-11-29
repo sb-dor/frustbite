@@ -30,7 +30,6 @@ sealed class FrustbiteException implements Exception {
     FrustbiteErrorCode.invalidPointer =>
       'Invalid pointer (audio may have been disposed)',
     FrustbiteErrorCode.invalidParameter => 'Invalid parameter',
-    // TEMPORARY (Task 5 adds EncodingException).
     FrustbiteErrorCode.encodingError => 'Failed to encode audio',
     FrustbiteErrorCode.unknown => 'An unknown error occurred',
   };
@@ -60,6 +59,12 @@ final class InvalidParameterException extends FrustbiteException {
     : super._(FrustbiteErrorCode.invalidParameter, context);
 }
 
+/// An audio encoder failed while writing the output.
+final class EncodingException extends FrustbiteException {
+  EncodingException._([String? context])
+    : super._(FrustbiteErrorCode.encodingError, context);
+}
+
 /// The path is empty, malformed or does not exist.
 final class InvalidPathException extends FrustbiteException {
   InvalidPathException._([String? context])
@@ -82,6 +87,7 @@ FrustbiteException frustbiteError(
   FrustbiteErrorCode.decodingError => DecodingException._(context),
   FrustbiteErrorCode.ioError => FrustbiteIoException._(context),
   FrustbiteErrorCode.invalidParameter => InvalidParameterException._(context),
+  FrustbiteErrorCode.encodingError => EncodingException._(context),
   _ => UnknownFrustbiteException._(code, context),
 };
 

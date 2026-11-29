@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'audio_enums.dart';
 import 'audio_info.dart';
+import 'audio_output.dart';
 import 'audio_pcm.dart';
 import 'audio_tags.dart';
 import 'backend.dart';
@@ -197,6 +198,25 @@ final class Frustbite {
     }
     return edit;
   }
+
+  /// Encodes the whole audio in [output]'s format (WAV, FLAC or Opus): a
+  /// converter from any supported format. Heavy for long files. See
+  /// [AudioEdit.encode] for the errors.
+  Uint8List encode(AudioOutput output) => edit().encode(output);
+
+  /// Like [encode], on a background isolate (on web: in a later event-loop
+  /// turn).
+  Future<Uint8List> encodeAsync(AudioOutput output) =>
+      edit().encodeAsync(output);
+
+  /// Writes the whole audio to [path] in [output]'s format. Throws
+  /// [FrustbiteIoException] when the file cannot be written. On web it throws
+  /// [UnsupportedError]; use [encode].
+  void saveAs(String path, AudioOutput output) => edit().saveAs(path, output);
+
+  /// Like [saveAs], encoding on a background isolate.
+  Future<void> saveAsAsync(String path, AudioOutput output) =>
+      edit().saveAsAsync(path, output);
 
   /// Encodes the whole audio as a WAV file in [format]: a converter from any
   /// supported format to WAV. Heavy for long files.

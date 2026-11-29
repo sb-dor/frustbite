@@ -27,6 +27,9 @@
 //   Future<BackendAudio> renderAsync(List<BackendAudio> sources, Uint8List ops);
 //   Uint8List renderWav(List<BackendAudio> sources, Uint8List ops, WavFormat format);
 //   Future<Uint8List> renderWavAsync(List<BackendAudio> sources, Uint8List ops, WavFormat format);
+//   // `output` is the UTF-8 JSON of an `AudioOutput`.
+//   Uint8List renderEncoded(List<BackendAudio> sources, Uint8List ops, Uint8List output);
+//   Future<Uint8List> renderEncodedAsync(List<BackendAudio> sources, Uint8List ops, Uint8List output);
 //   List<SilenceRange> detectSilence(double thresholdDb, int minDurationMs);
 //   Future<List<SilenceRange>> detectSilenceAsync(double thresholdDb, int minDurationMs);
 //   // Native: no-op / dart:io writes. Web: throw UnsupportedError.

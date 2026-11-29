@@ -197,6 +197,46 @@ final class AudioEdit {
         Frustbite._(await _source._backend.renderAsync(_backends, _json)),
   );
 
+  /// Runs the edit and encodes the result in [output]'s format (WAV, FLAC or
+  /// Opus), without creating an intermediate [Frustbite].
+  ///
+  /// Throws [ArgumentError] when [output]'s settings are out of range,
+  /// [EncodingException] when an encoder fails and
+  /// [UnsupportedFormatException] when the format is not enabled in this build
+  /// or the output has more channels than Opus allows.
+  Uint8List encode(AudioOutput output) {
+    final json = _outputJson(output);
+    _checkSources();
+    return _source._backend.renderEncoded(_backends, _json, json);
+  }
+
+  /// Like [encode], on a background isolate (on web: in a later event-loop
+  /// turn).
+  Future<Uint8List> encodeAsync(AudioOutput output) async {
+    final json = _outputJson(output);
+    return _busy(
+      () => _source._backend.renderEncodedAsync(_backends, _json, json),
+    );
+  }
+
+  /// Runs the edit and writes the result to [path] in [output]'s format,
+  /// replacing any file there. The extension of [path] is not looked at; see
+  /// [AudioOutput.fileExtension]. Throws [FrustbiteIoException] when the file
+  /// cannot be written. On web it throws [UnsupportedError]; use [encode].
+  void saveAs(String path, AudioOutput output) {
+    BackendAudio.ensureSaveSupported();
+    BackendAudio.writeFile(path, encode(output));
+  }
+
+  /// Like [saveAs], encoding on a background isolate.
+  Future<void> saveAsAsync(String path, AudioOutput output) async {
+    BackendAudio.ensureSaveSupported();
+    await BackendAudio.writeFileAsync(path, await encodeAsync(output));
+  }
+
+  static Uint8List _outputJson(AudioOutput output) =>
+      utf8.encode(jsonEncode(output.toJson()));
+
   /// Runs the edit and encodes the result as a WAV file in [format], without
   /// creating an intermediate [Frustbite].
   Uint8List toWav({WavFormat format = WavFormat.pcm16}) {
