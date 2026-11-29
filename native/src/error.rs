@@ -23,7 +23,8 @@ pub enum FrustbiteErrorCode {
     InvalidPointer = 5,
     /// A scalar parameter is out of range.
     InvalidParameter = 6,
-    // 7 is reserved for `EncodingError` (stage 3).
+    /// Encoding the audio failed.
+    EncodingError = 7,
     /// An unclassified error occurred.
     Unknown = 99,
 }

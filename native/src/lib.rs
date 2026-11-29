@@ -3,8 +3,11 @@
 mod codecs;
 pub mod decode;
 pub mod edit;
+pub mod encode;
 pub mod error;
 pub mod ffi;
+#[cfg(feature = "flac")]
+mod flac_enc;
 #[cfg(feature = "opus")]
 mod opus;
 pub mod probe;

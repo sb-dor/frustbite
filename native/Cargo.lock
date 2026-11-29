@@ -107,6 +107,7 @@ dependencies = [
 name = "frustbite"
 version = "0.0.5"
 dependencies = [
+ "libflac-rs",
  "lofty",
  "opus-pure",
  "rubato",
@@ -127,6 +128,12 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "libflac-rs"
+version = "0.143.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "103950d4bbd33a11347d4442989989dd5b89a36248267690feb9cef4b3a51ab3"
 
 [[package]]
 name = "lofty"
