@@ -2,7 +2,7 @@
 
 Stage 1 (reading), distribution v2 (version 0.0.2: bundled prebuilt
 libraries, offline hermetic builds), stage 2 (editing, version 0.0.3) and the
-encoders of stage 3 are done. The rulings behind them are in
+encoders of stage 3 (version 0.1.0) are done. The rulings behind them are in
 [DECISIONS.md](DECISIONS.md). Each stage ends in a working state, with tests
 green on every CI target.
 
@@ -22,7 +22,7 @@ Follow-ups left for later: loudness normalization (`normalizeLoudness`, LUFS),
 
 ### Stage 3: Writing
 
-**Encoders (done, unreleased).** FLAC (libflac-rs) and Opus (opus-pure, in Ogg
+**Encoders (done, 0.1.0).** FLAC (libflac-rs) and Opus (opus-pure, in Ogg
 or CAF) with `encode` and `saveAs`, an `AudioOutput` for the settings, voice and
 music presets, and Opus in CAF for iPhone (W-A to W-H in DECISIONS). Error code
 7 is `EncodingError`; ABI version 3.

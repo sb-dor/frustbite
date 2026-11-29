@@ -275,7 +275,7 @@ on its own from `native/rust-toolchain.toml` as soon as you run `cargo` in the
 ```toml
 [package]
 name = "frustbite"
-version = "0.0.5"
+version = "0.1.0"
 edition = "2024"
 
 [lib]
@@ -615,7 +615,7 @@ hooks:
 ### 5.3. What is in the published package
 
 ```text
-frustbite-0.0.5 (on pub.dev)
+frustbite-0.1.0 (on pub.dev)
 ├─ lib/ hook/ …                 Dart code and the hook
 ├─ prebuilt/
 │  ├─ android-arm/libfrustbite.so
@@ -1146,13 +1146,13 @@ readelf -d libfrustbite.so                    # dependencies (Linux/Android)
 tag, that the working folder is clean and that the version matches. Without these conditions,
 sources that do not match the binaries could end up on pub.dev.
 
-Details that are easy to trip over (checked on the 0.0.4 and 0.0.5 releases):
+Details that are easy to trip over (checked on the 0.0.4, 0.0.5 and 0.1.0 releases):
 
 - **What else to change when the version changes.** Besides the three files above, find
   the old version in the documentation: `^X.Y.Z` in `packages/frustbite/README.md`,
   `docs/content/index.mdx` and `docs/content/01-getting-started.mdx`, and also
   the example tag `frustbite-vX.Y.Z` in the README and `docs/content/04-webassembly.mdx`.
-  A handy way to search (put in the previous version): `grep -rn "0\.0\.5" README.md docs packages native`.
+  A handy way to search (put in the previous version): `grep -rn "0\.1\.0" README.md docs packages native`.
   Do not touch history lines like "Editing (0.0.3)" and "stage 2 … 0.0.3" in the
   ROADMAP.
 - **Even if Rust did not change,** still bump the version in `native/Cargo.toml`.

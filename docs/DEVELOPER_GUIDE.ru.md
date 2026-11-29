@@ -276,7 +276,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```toml
 [package]
 name = "frustbite"
-version = "0.0.5"
+version = "0.1.0"
 edition = "2024"
 
 [lib]
@@ -617,7 +617,7 @@ hooks:
 ### 5.3. Что лежит в опубликованном пакете
 
 ```text
-frustbite-0.0.5 (на pub.dev)
+frustbite-0.1.0 (на pub.dev)
 ├─ lib/ hook/ …                 Dart-код и hook
 ├─ prebuilt/
 │  ├─ android-arm/libfrustbite.so
@@ -1154,13 +1154,13 @@ readelf -d libfrustbite.so                    # зависимости (Linux/An
 теге, что рабочая папка чистая и что версия совпадает. Без этих условий в
 pub.dev могли бы попасть исходники, не совпадающие с бинарниками.
 
-Подробности, на которых легко споткнуться (проверено на релизах 0.0.4 и 0.0.5):
+Подробности, на которых легко споткнуться (проверено на релизах 0.0.4, 0.0.5 и 0.1.0):
 
 - **Что ещё поменять при смене версии.** Кроме трёх файлов выше, найдите
   старую версию в документации: `^X.Y.Z` в `packages/frustbite/README.md`,
   `docs/content/index.mdx` и `docs/content/01-getting-started.mdx`, а также
   пример тега `frustbite-vX.Y.Z` в README и `docs/content/04-webassembly.mdx`.
-  Удобно искать так (подставьте прежнюю версию): `grep -rn "0\.0\.5" README.md docs packages native`.
+  Удобно искать так (подставьте прежнюю версию): `grep -rn "0\.1\.0" README.md docs packages native`.
   Строки-история вроде «Editing (0.0.3)» и «stage 2 … 0.0.3» в ROADMAP не
   трогайте.
 - **Даже если Rust не менялся,** версию в `native/Cargo.toml` всё равно
