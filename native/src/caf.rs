@@ -102,6 +102,7 @@ fn push_varint(out: &mut Vec<u8>, mut value: u64) {
 mod tests {
     use super::*;
     use crate::encode::{OpusApplication, OpusContainer, OpusSettings};
+    use crate::error::FrustbiteErrorCode as Code;
     use crate::opus_enc::encode_opus;
     use crate::probe::{FrustbiteAudio, FrustbiteCodec, FrustbiteContainer};
 
@@ -250,6 +251,55 @@ mod tests {
         }
     }
 
+    /// Apple writes the `pakt` counts at the `desc` rate; frustbite decodes at 48 kHz.
+    #[test]
+    fn caf_reads_apple_16k_fixture() {
+        let audio =
+            FrustbiteAudio::open_file(format!("{FIXTURES}tone_apple_16k.caf"), None).unwrap();
+        let info = audio.info().unwrap();
+        assert_eq!(info.container, FrustbiteContainer::Caf as u32);
+        assert_eq!(info.codec, FrustbiteCodec::Opus as u32);
+        assert_eq!((info.sample_rate, info.channels), (48_000, 1));
+        // `afinfo tone_apple_16k.caf`: 48000 valid frames + 104 priming + 216 remainder at
+        // 16 kHz, so 144000 frames at 48 kHz.
+        assert_eq!(info.total_frames, 144_000);
+        let decoded = audio.decode().unwrap();
+        assert_eq!(decoded.frames(), 144_000);
+        assert!(rms(&decoded.samples) > 0.1);
+    }
+
+    /// Our own CAF with the `desc` and `kuki` rates patched.
+    fn caf_at_rate(desc_rate: f64, cookie_rate: u32) -> Vec<u8> {
+        let mut bytes = encode_opus(
+            sine(960, 1),
+            &settings(OpusApplication::Voip, Some(1), 24_000),
+        )
+        .unwrap();
+        // Header (8) + `desc` chunk header (12); `kuki` body starts after `desc` (32) + 12.
+        bytes[20..28].copy_from_slice(&desc_rate.to_be_bytes());
+        bytes[68..72].copy_from_slice(&cookie_rate.to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn caf_rejects_non_opus_rate() {
+        let open = |bytes: Vec<u8>| FrustbiteAudio::open_memory(&bytes, None).err();
+        assert_eq!(
+            open(caf_at_rate(44_100.0, 44_100)),
+            Some(Code::UnsupportedFormat)
+        );
+        // `desc` and `kuki` must agree.
+        assert_eq!(
+            open(caf_at_rate(16_000.0, 48_000)),
+            Some(Code::DecodingError)
+        );
+        assert_eq!(open(caf_at_rate(48_000.0, 48_000)), None);
+    }
+
+    fn rms(samples: &[f32]) -> f64 {
+        (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
+    }
+
     #[test]
     fn caf_reads_apple_fixture() {
         let audio = FrustbiteAudio::open_file(format!("{FIXTURES}tone_apple.caf"), None).unwrap();
@@ -262,13 +312,6 @@ mod tests {
         let decoded = audio.decode().unwrap();
         assert_eq!(decoded.frames(), 144_000);
         // A mono mix of the 440 and 880 Hz tones; silence would be 0.
-        let rms = (decoded
-            .samples
-            .iter()
-            .map(|s| f64::from(*s).powi(2))
-            .sum::<f64>()
-            / decoded.samples.len() as f64)
-            .sqrt();
-        assert!(rms > 0.1, "rms {rms}");
+        assert!(rms(&decoded.samples) > 0.1);
     }
 }

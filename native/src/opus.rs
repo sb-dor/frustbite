@@ -80,14 +80,29 @@ impl OpusHead {
     }
 }
 
-/// The channel count in Apple's Opus magic cookie (CAF `kuki`), or `None` when `data` is not
-/// one. The cookie is seven big-endian u32, `0x800, 48000, frames per packet, -1000, channels,
-/// 0, 0`; it has no pre-skip (CAF states it as `pakt` priming) and no output gain.
-pub fn apple_cookie_channels(data: &[u8]) -> Option<u32> {
-    if data.len() != 28 || data[..4] != 0x800u32.to_be_bytes() {
-        return None;
+/// Apple's Opus magic cookie (CAF `kuki`): seven big-endian u32, `0x800, rate, frames per
+/// packet, -1000, channels, 0, 0`. It has no pre-skip (CAF states it as `pakt` priming) and
+/// no output gain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppleCookie {
+    /// The rate the CAF counts its frames at (the `desc` rate); decoding is still 48 kHz.
+    pub rate: u32,
+    pub channels: u32,
+}
+
+impl AppleCookie {
+    /// Parses `data`, or `None` when it is not Apple's cookie.
+    pub fn parse(data: &[u8]) -> Option<Self> {
+        if data.len() != 28 || data[..4] != 0x800u32.to_be_bytes() {
+            return None;
+        }
+        let field =
+            |at: usize| u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+        Some(Self {
+            rate: field(4),
+            channels: field(16),
+        })
     }
-    Some(u32::from_be_bytes([data[16], data[17], data[18], data[19]]))
 }
 
 /// Symphonia decoder for Opus streams with mapping family 0.
@@ -108,7 +123,7 @@ impl OpusDecoder {
         let Some(extra) = params.extra_data.as_deref() else {
             return Err(Error::DecodeError("opus: missing OpusHead"));
         };
-        let (channels, output_gain) = match apple_cookie_channels(extra) {
+        let (channels, output_gain) = match AppleCookie::parse(extra).map(|c| c.channels) {
             Some(0) => return Err(Error::DecodeError("opus: Apple cookie has zero channels")),
             Some(channels @ 1..=2) => (channels as usize, 0),
             Some(_) => return unsupported_error("opus: more than two channels in CAF"),
@@ -250,15 +265,22 @@ mod tests {
     }
 
     #[test]
-    fn reads_apple_cookie_channels() {
-        assert_eq!(apple_cookie_channels(&cookie(1)), Some(1));
-        assert_eq!(apple_cookie_channels(&cookie(2)), Some(2));
+    fn reads_apple_cookie() {
+        let parsed = |channels| AppleCookie::parse(&cookie(channels));
+        assert_eq!(
+            parsed(1),
+            Some(AppleCookie {
+                rate: 48_000,
+                channels: 1
+            })
+        );
+        assert_eq!(parsed(2).map(|c| c.channels), Some(2));
         // A 24-byte cookie, or one without the 0x800 marker, is not Apple's.
-        assert_eq!(apple_cookie_channels(&cookie(2)[..24]), None);
+        assert_eq!(AppleCookie::parse(&cookie(2)[..24]), None);
         let mut other = cookie(2);
         other[2] = 0;
-        assert_eq!(apple_cookie_channels(&other), None);
-        assert_eq!(apple_cookie_channels(&head(1, 2, 0)), None);
+        assert_eq!(AppleCookie::parse(&other), None);
+        assert_eq!(AppleCookie::parse(&head(1, 2, 0)), None);
     }
 
     #[test]

@@ -359,7 +359,9 @@ fn probe(source: &AudioSource, hint: Option<FrustbiteContainer>) -> Result<Probe
             stream.pre_skip,
             // CAF states the exact length (`pakt` valid frames); Ogg and WebM are scanned.
             if container == FrustbiteContainer::Caf {
-                track.num_frames
+                track
+                    .num_frames
+                    .map(|frames| frames.saturating_mul(stream.frame_scale))
             } else {
                 None
             },
@@ -432,23 +434,50 @@ struct OpusStream {
     sample_rate: u32,
     pre_skip: u64,
     channels: u32,
+    /// Output frames per container frame: CAF counts its `pakt` priming and valid frames at
+    /// the `desc` rate, which may be below 48 kHz. 1 for an OpusHead.
+    frame_scale: u64,
 }
 
 #[cfg(feature = "opus")]
 fn opus_stream(params: &AudioCodecParameters, delay: Option<u32>) -> Result<OpusStream, Code> {
     let extra = params.extra_data.as_deref().ok_or(Code::DecodingError)?;
-    let (channels, pre_skip) = match crate::opus::apple_cookie_channels(extra) {
-        Some(channels) => (channels, delay.unwrap_or(0).into()),
+    let (channels, pre_skip, frame_scale) = match crate::opus::AppleCookie::parse(extra) {
+        Some(cookie) => {
+            let rate = caf_opus_rate(params.sample_rate, cookie.rate)?;
+            let scale = u64::from(crate::opus::OUTPUT_RATE / rate);
+            (
+                cookie.channels,
+                u64::from(delay.unwrap_or(0)) * scale,
+                scale,
+            )
+        }
         None => {
             let head = crate::opus::OpusHead::parse(extra).map_err(|error| map_error(&error))?;
-            (u32::from(head.channels), head.pre_skip.into())
+            (u32::from(head.channels), head.pre_skip.into(), 1)
         }
     };
     Ok(OpusStream {
         sample_rate: crate::opus::OUTPUT_RATE,
         pre_skip,
         channels,
+        frame_scale,
     })
+}
+
+/// The rate a CAF Opus file counts its frames at: the `desc` rate, which the cookie repeats
+/// (a mismatch makes the file invalid). Only Opus rates are accepted; they divide 48 kHz, so
+/// scaling the counts to the decoder's rate is exact.
+#[cfg(feature = "opus")]
+fn caf_opus_rate(desc: Option<u32>, cookie: u32) -> Result<u32, Code> {
+    let rate = desc.unwrap_or(cookie);
+    if rate != cookie {
+        return Err(Code::DecodingError);
+    }
+    match rate {
+        8_000 | 12_000 | 16_000 | 24_000 | 48_000 => Ok(rate),
+        _ => Err(Code::UnsupportedFormat),
+    }
 }
 
 #[cfg(not(feature = "opus"))]
@@ -804,8 +833,17 @@ mod tests {
             .with_extra_data(cookie.into_boxed_slice());
         let stream = opus_stream(&params, Some(312)).unwrap();
         assert_eq!((stream.channels, stream.pre_skip), (2, 312));
-        assert_eq!(stream.sample_rate, 48_000);
+        assert_eq!((stream.sample_rate, stream.frame_scale), (48_000, 1));
         assert_eq!(opus_stream(&params, None).unwrap().pre_skip, 0);
+        // At 16 kHz the priming counts 16 kHz frames: three output frames each.
+        let mut cookie = params.extra_data.clone().unwrap().to_vec();
+        cookie[4..8].copy_from_slice(&16_000u32.to_be_bytes());
+        params
+            .with_sample_rate(16_000)
+            .with_extra_data(cookie.into_boxed_slice());
+        let stream = opus_stream(&params, Some(104)).unwrap();
+        assert_eq!((stream.pre_skip, stream.frame_scale), (312, 3));
+        assert_eq!(stream.sample_rate, 48_000);
     }
 
     /// A 16-bit little-endian PCM CAF, which Symphonia could decode: frustbite reads only

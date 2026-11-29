@@ -96,11 +96,13 @@ fi
 # Opus in Ogg (48 kHz)
 ff "${SRC[@]}" "${TAGS[@]}" -metadata METADATA_BLOCK_PICTURE="$PIC_B64" -ar 48000 -c:a libopus -b:a 96k tone.opus
 
-# Opus in CAF made by Apple's own encoder (mono, 32 kbps, 48 kHz); macOS only.
+# Opus in CAF made by Apple's own encoder (mono; 32 kbps at 48 kHz, and 24 kbps at
+# 16 kHz, whose packet table counts 16 kHz frames); macOS only.
 if [[ "$(uname)" == Darwin ]]; then
   afconvert -f caff -d opus@48000 -b 32000 -c 1 tone.wav tone_apple.caf
+  afconvert -f caff -d opus@16000 -b 24000 -c 1 tone.wav tone_apple_16k.caf
 else
-  echo "skipping tone_apple.caf: afconvert needs macOS" >&2
+  echo "skipping tone_apple.caf and tone_apple_16k.caf: afconvert needs macOS" >&2
 fi
 
 # Opus in WebM, written to a pipe so the muxer cannot seek back and fill in
