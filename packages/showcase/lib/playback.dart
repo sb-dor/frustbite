@@ -23,16 +23,17 @@ abstract interface class Playback {
 /// Creates the [Playback] an editor uses; it is disposed with the editor.
 typedef PlaybackFactory = Playback Function();
 
-/// Lets the user save [bytes] as [fileName]. Returns false when cancelled.
-typedef SaveFile = Future<bool> Function(String fileName, Uint8List bytes);
+/// Lets the user save [bytes] as [fileName], a file of type [mimeType]. Returns
+/// false when cancelled.
+typedef SaveFile = Future<bool> Function(String fileName, Uint8List bytes, String mimeType);
 
 Playback audioPlayersPlayback() => _AudioPlayersPlayback();
 
-Future<bool> saveWithFilePicker(String fileName, Uint8List bytes) async {
+Future<bool> saveWithFilePicker(String fileName, Uint8List bytes, String mimeType) async {
   final uri = await FilePicker.saveFile(
     fileName: fileName,
     bytes: bytes,
-    mimeType: 'audio/wav',
+    mimeType: mimeType,
   );
   return uri != null;
 }

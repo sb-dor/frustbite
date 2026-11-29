@@ -12,6 +12,18 @@ const _maxContentWidth = 720.0;
 const _maxFade = Duration(seconds: 5);
 const _sampleRates = [8000, 16000, 22050, 44100, 48000];
 
+/// The formats Save offers. The same instances are the dropdown's values.
+final _outputs = <(String, AudioOutput)>[
+  ('WAV 16-bit', const AudioOutput.wav()),
+  ('WAV 24-bit', const AudioOutput.wav(format: WavFormat.pcm24)),
+  ('WAV float', const AudioOutput.wav(format: WavFormat.float32)),
+  ('FLAC', const AudioOutput.flac()),
+  ('Opus voice', AudioOutput.opusVoice()),
+  ('Opus music', AudioOutput.opusMusic()),
+  ('Opus voice (CAF)', AudioOutput.opusVoice(container: OpusContainer.caf)),
+  ('Opus music (CAF)', AudioOutput.opusMusic(container: OpusContainer.caf)),
+];
+
 /// Formats [d] as m:ss.s.
 String formatTime(Duration d) {
   final tenths = (d.inMilliseconds / 100).round();
@@ -66,7 +78,7 @@ class _EditorPageState extends State<EditorPage> {
   bool _mono = false;
   int? _sampleRate;
   bool _normalize = false;
-  WavFormat _format = WavFormat.pcm16;
+  AudioOutput _output = _outputs.first.$2;
 
   _Result? _result;
   bool _stale = false;
@@ -213,11 +225,13 @@ class _EditorPageState extends State<EditorPage> {
   }
 
   Future<void> _save() => _run(() async {
-    final bytes = await _result!.audio.toWavAsync(format: _format);
+    final output = _output;
+    final bytes = await _result!.audio.encodeAsync(output);
     final dot = widget.name.lastIndexOf('.');
     final base = dot > 0 ? widget.name.substring(0, dot) : widget.name;
-    if (await widget.saveFile('$base-edited.wav', bytes)) {
-      _showMessage('Saved $base-edited.wav');
+    final fileName = '$base-edited.${output.fileExtension}';
+    if (await widget.saveFile(fileName, bytes, output.mimeType)) {
+      _showMessage('Saved $fileName');
     }
   });
 
@@ -380,13 +394,13 @@ class _EditorPageState extends State<EditorPage> {
         const SizedBox(height: 8),
         Row(
           children: [
-            DropdownButton<WavFormat>(
-              value: _format,
-              onChanged: _busy ? null : (v) => setState(() => _format = v!),
-              items: const [
-                DropdownMenuItem(value: WavFormat.pcm16, child: Text('16-bit')),
-                DropdownMenuItem(value: WavFormat.pcm24, child: Text('24-bit')),
-                DropdownMenuItem(value: WavFormat.float32, child: Text('32-bit float')),
+            DropdownButton<AudioOutput>(
+              key: const ValueKey('output-format'),
+              value: _output,
+              onChanged: _busy ? null : (v) => setState(() => _output = v!),
+              items: [
+                for (final (label, output) in _outputs)
+                  DropdownMenuItem(value: output, child: Text(label)),
               ],
             ),
             const Spacer(),
@@ -394,7 +408,7 @@ class _EditorPageState extends State<EditorPage> {
               key: const ValueKey('save'),
               onPressed: _busy || _stale ? null : _save,
               icon: const Icon(Icons.save_alt),
-              label: const Text('Save WAV'),
+              label: const Text('Save'),
             ),
           ],
         ),
