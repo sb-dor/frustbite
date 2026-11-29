@@ -1,0 +1,274 @@
+//! Opus in CAF (Apple Core Audio Format), laid out like Apple's `afconvert` output.
+//!
+//! Reading goes through Symphonia's CAF demuxer; `opus.rs` accepts the Apple magic cookie
+//! and `probe.rs` takes the pre-skip and length from the packet table.
+
+use crate::opus_enc::{FRAME, OpusPackets, RATE};
+
+/// `kAudioChannelLayoutTag_Mono` and `kAudioChannelLayoutTag_Stereo`.
+const LAYOUT_MONO: u32 = (100 << 16) | 1;
+const LAYOUT_STEREO: u32 = (101 << 16) | 2;
+
+/// Writes `packets` as Opus in CAF: header `caff` version 1, then `desc`, `kuki` (Apple's
+/// 28-byte Opus cookie; a 24-byte one plays in AVPlayer only), `chan`, `pakt` (priming =
+/// pre-skip, remainder = the padding after the valid frames) and `data`. `packets` must be
+/// mono or stereo.
+pub fn write_caf(packets: &OpusPackets) -> Vec<u8> {
+    let frame = FRAME as u32;
+    let channels = packets.channels;
+    let count = packets.packets.len() as u64;
+    let remainder = (count * u64::from(frame))
+        .saturating_sub(u64::from(packets.pre_skip) + packets.valid_frames);
+    let data_len: usize = packets.packets.iter().map(Vec::len).sum();
+
+    let mut out = Vec::with_capacity(data_len + 256 + packets.packets.len() * 2);
+    out.extend(b"caff");
+    out.extend(1u16.to_be_bytes());
+    out.extend(0u16.to_be_bytes());
+
+    let mut desc = f64::from(RATE).to_be_bytes().to_vec();
+    desc.extend(b"opus");
+    // Format flags, bytes per packet (variable), frames per packet, channels, bits per channel.
+    push_u32s(&mut desc, &[0, 0, frame, channels, 0]);
+    push_chunk(&mut out, b"desc", &desc);
+
+    let mut kuki = Vec::with_capacity(28);
+    push_u32s(
+        &mut kuki,
+        &[0x800, RATE, frame, (-1000i32) as u32, channels, 0, 0],
+    );
+    push_chunk(&mut out, b"kuki", &kuki);
+
+    let layout = if channels == 1 {
+        LAYOUT_MONO
+    } else {
+        LAYOUT_STEREO
+    };
+    let mut chan = Vec::with_capacity(12);
+    // Layout tag, channel bitmap, channel description count.
+    push_u32s(&mut chan, &[layout, 0, 0]);
+    push_chunk(&mut out, b"chan", &chan);
+
+    // Packet count and valid frames (i64), priming and remainder frames (i32), then the sizes.
+    let mut pakt = count.to_be_bytes().to_vec();
+    pakt.extend(packets.valid_frames.to_be_bytes());
+    push_u32s(&mut pakt, &[packets.pre_skip.into(), remainder as u32]);
+    for packet in &packets.packets {
+        push_varint(&mut pakt, packet.len() as u64);
+    }
+    push_chunk(&mut out, b"pakt", &pakt);
+
+    out.extend(b"data");
+    out.extend((4 + data_len as u64).to_be_bytes());
+    // Edit count.
+    out.extend(0u32.to_be_bytes());
+    for packet in &packets.packets {
+        out.extend(packet);
+    }
+    out
+}
+
+fn push_u32s(out: &mut Vec<u8>, values: &[u32]) {
+    for value in values {
+        out.extend(value.to_be_bytes());
+    }
+}
+
+fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
+    out.extend(kind);
+    out.extend((body.len() as u64).to_be_bytes());
+    out.extend(body);
+}
+
+/// Appends `value` as a BER varint: 7-bit groups, most significant first, with the high bit
+/// set on every byte but the last.
+fn push_varint(out: &mut Vec<u8>, mut value: u64) {
+    let mut groups = [0u8; 10];
+    let mut len = 0;
+    loop {
+        groups[len] = (value & 0x7F) as u8;
+        len += 1;
+        value >>= 7;
+        if value == 0 {
+            break;
+        }
+    }
+    for i in (0..len).rev() {
+        out.push(groups[i] | if i > 0 { 0x80 } else { 0 });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::encode::{OpusApplication, OpusContainer, OpusSettings};
+    use crate::opus_enc::encode_opus;
+    use crate::probe::{FrustbiteAudio, FrustbiteCodec, FrustbiteContainer};
+
+    const FIXTURES: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../packages/frustbite/test/fixtures/"
+    );
+
+    fn u32_at(data: &[u8], at: usize) -> u32 {
+        u32::from_be_bytes(data[at..at + 4].try_into().unwrap())
+    }
+
+    fn u64_at(data: &[u8], at: usize) -> u64 {
+        u64::from_be_bytes(data[at..at + 8].try_into().unwrap())
+    }
+
+    /// Splits a CAF file after its 8-byte header into `(type, body)` chunks.
+    fn chunks(data: &[u8]) -> Vec<(&[u8], &[u8])> {
+        let mut out = Vec::new();
+        let mut at = 8;
+        while at < data.len() {
+            let kind = &data[at..at + 4];
+            let size = usize::try_from(u64_at(data, at + 4)).unwrap();
+            out.push((kind, &data[at + 12..at + 12 + size]));
+            at += 12 + size;
+        }
+        assert_eq!(at, data.len());
+        out
+    }
+
+    /// Reads one BER varint (7-bit groups, high bit set on all but the last byte).
+    fn varint(data: &[u8], at: &mut usize) -> u64 {
+        let mut value = 0u64;
+        loop {
+            let byte = data[*at];
+            *at += 1;
+            value = (value << 7) | u64::from(byte & 0x7F);
+            if byte & 0x80 == 0 {
+                return value;
+            }
+        }
+    }
+
+    #[test]
+    fn caf_layout_matches_apple() {
+        for (channels, tag) in [(1u32, 100u32 << 16 | 1), (2, 101 << 16 | 2)] {
+            // Sizes cover one-, two- and three-byte varints.
+            let sizes = [3usize, 127, 128, 300, 20_000];
+            let packets = OpusPackets {
+                channels,
+                pre_skip: 312,
+                valid_frames: 4_000,
+                packets: sizes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &n)| vec![i as u8; n])
+                    .collect(),
+            };
+            let bytes = write_caf(&packets);
+            assert_eq!(&bytes[..8], b"caff\x00\x01\x00\x00");
+            let chunks = chunks(&bytes);
+            let kinds: Vec<&[u8]> = chunks.iter().map(|(kind, _)| *kind).collect();
+            assert_eq!(kinds, [b"desc", b"kuki", b"chan", b"pakt", b"data"]);
+
+            let desc = chunks[0].1;
+            assert_eq!(desc.len(), 32);
+            assert_eq!(f64::from_be_bytes(desc[..8].try_into().unwrap()), 48_000.0);
+            assert_eq!(&desc[8..12], b"opus");
+            let fields: Vec<u32> = (12..32).step_by(4).map(|at| u32_at(desc, at)).collect();
+            assert_eq!(fields, [0, 0, 960, channels, 0]);
+
+            let kuki = chunks[1].1;
+            assert_eq!(kuki.len(), 28);
+            let fields: Vec<u32> = (0..28).step_by(4).map(|at| u32_at(kuki, at)).collect();
+            assert_eq!(
+                fields,
+                [0x800, 48_000, 960, (-1000i32) as u32, channels, 0, 0]
+            );
+
+            assert_eq!(chunks[2].1, [tag.to_be_bytes(), [0; 4], [0; 4]].concat());
+
+            let pakt = chunks[3].1;
+            assert_eq!(u64_at(pakt, 0), sizes.len() as u64);
+            assert_eq!(u64_at(pakt, 8), 4_000);
+            assert_eq!(u32_at(pakt, 16), 312);
+            assert_eq!(u32_at(pakt, 20), 5 * 960 - 312 - 4_000);
+            let mut at = 24;
+            let read: Vec<usize> = sizes
+                .iter()
+                .map(|_| varint(pakt, &mut at) as usize)
+                .collect();
+            assert_eq!(read, sizes);
+            assert_eq!(at, pakt.len());
+
+            let data = chunks[4].1;
+            assert_eq!(u32_at(data, 0), 0);
+            assert_eq!(&data[4..], packets.packets.concat());
+        }
+    }
+
+    fn settings(application: OpusApplication, channels: Option<u32>, bitrate: u32) -> OpusSettings {
+        OpusSettings {
+            application,
+            channels,
+            bitrate,
+            container: OpusContainer::Caf,
+            complexity: 10,
+            vbr: true,
+        }
+    }
+
+    fn sine(frames: usize, channels: u32) -> crate::decode::Decoded {
+        let samples = (0..frames)
+            .flat_map(|i| {
+                (0..channels).map(move |c| {
+                    let t = i as f32 / 48_000.0;
+                    (t * 440.0 * (1.0 + c as f32) * std::f32::consts::TAU).sin() * 0.5
+                })
+            })
+            .collect();
+        crate::decode::Decoded {
+            samples,
+            sample_rate: 48_000,
+            channels,
+        }
+    }
+
+    #[test]
+    fn caf_round_trip_exact_length() {
+        let voice = settings(OpusApplication::Voip, Some(1), 24_000);
+        let music = settings(OpusApplication::Audio, None, 96_000);
+        for (name, settings, channels) in [("voice", voice, 1), ("music", music, 2)] {
+            for frames in [48_000usize, 100, 0] {
+                let bytes = encode_opus(sine(frames, channels), &settings).unwrap();
+                let audio = FrustbiteAudio::open_memory(&bytes, None).unwrap();
+                let info = audio.info().unwrap();
+                assert_eq!(info.container, FrustbiteContainer::Caf as u32, "{name}");
+                assert_eq!(info.codec, FrustbiteCodec::Opus as u32, "{name}");
+                assert_eq!(info.sample_rate, 48_000, "{name}");
+                assert_eq!(info.channels, channels, "{name}");
+                assert_eq!(info.total_frames, frames as u64, "{name} {frames}");
+                let decoded = audio.decode().unwrap();
+                assert_eq!(decoded.channels, channels, "{name}");
+                assert_eq!(decoded.frames(), frames, "{name} {frames}");
+            }
+        }
+    }
+
+    #[test]
+    fn caf_reads_apple_fixture() {
+        let audio = FrustbiteAudio::open_file(format!("{FIXTURES}tone_apple.caf"), None).unwrap();
+        let info = audio.info().unwrap();
+        assert_eq!(info.container, FrustbiteContainer::Caf as u32);
+        assert_eq!(info.codec, FrustbiteCodec::Opus as u32);
+        assert_eq!((info.sample_rate, info.channels), (48_000, 1));
+        // `afinfo tone_apple.caf`: 144000 valid frames + 312 priming + 648 remainder.
+        assert_eq!(info.total_frames, 144_000);
+        let decoded = audio.decode().unwrap();
+        assert_eq!(decoded.frames(), 144_000);
+        // A mono mix of the 440 and 880 Hz tones; silence would be 0.
+        let rms = (decoded
+            .samples
+            .iter()
+            .map(|s| f64::from(*s).powi(2))
+            .sum::<f64>()
+            / decoded.samples.len() as f64)
+            .sqrt();
+        assert!(rms > 0.1, "rms {rms}");
+    }
+}

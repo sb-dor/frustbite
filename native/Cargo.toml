@@ -37,7 +37,7 @@ aac = ["symphonia/aac", "symphonia/isomp4"]
 alac = ["symphonia/alac", "symphonia/isomp4"]
 flac = ["symphonia/flac", "dep:libflac-rs"]
 vorbis = ["symphonia/vorbis", "symphonia/ogg"]
-opus = ["dep:opus-pure", "symphonia/ogg", "symphonia/mkv"]
+opus = ["dep:opus-pure", "symphonia/ogg", "symphonia/mkv", "symphonia/caf"]
 wav = ["symphonia/wav", "symphonia/pcm"]
 
 # `unwind`, not `abort`: the FFI layer catches decoder panics on malformed input and reports

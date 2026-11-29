@@ -57,9 +57,9 @@ fn lofty_type(container: FrustbiteContainer) -> Option<FileType> {
         FrustbiteContainer::Flac => Some(FileType::Flac),
         FrustbiteContainer::Wav => Some(FileType::Wav),
         FrustbiteContainer::Adts => Some(FileType::Aac),
-        // Ogg could hold Vorbis or Opus (lofty tells them apart by content); Matroska is not
-        // supported by lofty.
-        FrustbiteContainer::Ogg | FrustbiteContainer::Mkv => None,
+        // Ogg could hold Vorbis or Opus (lofty tells them apart by content); Matroska and CAF
+        // are not supported by lofty (CAF has no tags here).
+        FrustbiteContainer::Ogg | FrustbiteContainer::Mkv | FrustbiteContainer::Caf => None,
     }
 }
 

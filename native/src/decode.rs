@@ -34,6 +34,9 @@ pub struct PacketDecoder {
     sample_rate: u32,
     /// Frames still to drop from the start of the output (Opus pre-skip).
     skip_frames: u64,
+    /// Frames still to output, when the container states the length but the packets carry no
+    /// end trim (CAF Opus).
+    remaining_frames: Option<u64>,
     /// The decoder does not trim by packet (`trim_start`/`trim_end`) itself.
     trim_packets: bool,
     /// MP3 without a LAME tag: its packet trims are guesses, so they are cleared.
@@ -67,6 +70,7 @@ impl PacketDecoder {
             channels: probed.channels as usize,
             sample_rate: probed.sample_rate,
             skip_frames: probed.pre_skip,
+            remaining_frames: probed.max_frames,
             // MP3 and Vorbis trim inside the decoder; our Opus decoder (the only one with a
             // pre-skip) leaves all trimming to the caller. The rest never get trims.
             trim_packets: audio.is_opus(),
@@ -90,6 +94,9 @@ impl PacketDecoder {
     /// whole frames, interleaved.
     pub fn next_chunk(&mut self) -> Result<Option<&[f32]>, Code> {
         loop {
+            if self.remaining_frames == Some(0) {
+                return Ok(None);
+            }
             let packet = match self.reader.next_packet() {
                 Ok(Some(packet)) => packet,
                 Ok(None) => return Ok(None),
@@ -133,6 +140,13 @@ impl PacketDecoder {
             let skipped = skip.min(end.saturating_sub(start));
             start += skipped;
             self.skip_frames -= skipped as u64;
+            if let Some(remaining) = &mut self.remaining_frames {
+                let keep = end
+                    .saturating_sub(start)
+                    .min(usize::try_from(*remaining).unwrap_or(usize::MAX));
+                end = start + keep;
+                *remaining -= keep as u64;
+            }
             if start >= end {
                 continue;
             }

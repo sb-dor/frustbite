@@ -1,4 +1,4 @@
-//! Opus encoding: interleaved f32 to Opus packets, written into an Ogg stream.
+//! Opus encoding: interleaved f32 to Opus packets, written into an Ogg stream or a CAF file.
 
 use crate::decode::Decoded;
 use crate::encode::{OpusApplication, OpusContainer, OpusSettings};
@@ -15,8 +15,8 @@ pub struct OpusPackets {
 }
 
 /// Samples per packet: 20 ms at 48 kHz.
-const FRAME: usize = 960;
-const RATE: u32 = 48_000;
+pub(crate) const FRAME: usize = 960;
+pub(crate) const RATE: u32 = 48_000;
 
 /// Encodes `pcm` as 20 ms Opus packets at 48 kHz.
 ///
@@ -112,8 +112,7 @@ pub fn encode_opus(pcm: Decoded, settings: &OpusSettings) -> Result<Vec<u8>, Cod
     let packets = encode_opus_packets(pcm, settings)?;
     match settings.container {
         OpusContainer::Ogg => write_ogg(&packets),
-        // `crate::caf::write_caf` arrives with the CAF writer.
-        OpusContainer::Caf => Err(Code::UnsupportedFormat),
+        OpusContainer::Caf => Ok(crate::caf::write_caf(&packets)),
     }
 }
 
@@ -334,17 +333,5 @@ mod tests {
         let expected = 64_000.0 / 8.0 * 10.0;
         let ratio = bytes.len() as f64 / expected;
         assert!((0.85..=1.15).contains(&ratio), "{} bytes", bytes.len());
-    }
-
-    #[test]
-    fn caf_is_unsupported_until_written() {
-        let settings = OpusSettings {
-            container: OpusContainer::Caf,
-            ..voice()
-        };
-        assert_eq!(
-            encode_opus(sine(960, 1, 48_000), &settings).err(),
-            Some(Code::UnsupportedFormat)
-        );
     }
 }

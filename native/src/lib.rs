@@ -1,5 +1,7 @@
 //! Frustbite native audio engine: C ABI consumed by the Dart package.
 
+#[cfg(feature = "opus")]
+mod caf;
 mod codecs;
 pub mod decode;
 pub mod edit;

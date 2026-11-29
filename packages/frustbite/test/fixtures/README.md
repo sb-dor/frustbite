@@ -27,6 +27,7 @@ encoder (`vorbis -strict -2`) is used when `libvorbis` is missing.
 | `tone.ogg` | Vorbis, Vorbis comments |
 | `tone.opus` | Opus in Ogg, 48 kHz, comments |
 | `tone.webm` | Opus in WebM, no duration in the header (like MediaRecorder) |
+| `tone_apple.caf` | Opus in CAF made by macOS `afconvert` from `tone.wav`: mono, 32 kbps, 48 kHz; 144000 valid frames, 312 priming, 648 remainder |
 | `click.wav` | 50 ms, mono, 44.1 kHz |
 | `silence.flac` | 1.0 s digital silence |
 | `id3v1_cp1251.mp3` | ID3v1.1 tag only; title bytes are CP1251 for "Привет" |
@@ -38,4 +39,4 @@ Tagged files carry title `frustbite tone`, artist `frustbite`, album
 `fixtures`, year 2026, track 1/1, genre `Test`. MP3, M4A, FLAC, Ogg Vorbis
 and Opus also carry a 64x64 blue PNG cover (attached picture; for Ogg/Opus a
 `METADATA_BLOCK_PICTURE` Vorbis comment). `tone_he.m4a`, `tone_alac.m4a`,
-`tone_vbr_noxing.mp3`, `tone.aac` and `tone.webm` are untagged.
+`tone_vbr_noxing.mp3`, `tone.aac`, `tone.webm` and `tone_apple.caf` are untagged.
