@@ -37,12 +37,8 @@ pub fn encode_opus_packets(mut pcm: Decoded, settings: &OpusSettings) -> Result<
     }
     let channels = target as usize;
     pcm.set_channels(channels);
-    // The resampler may be one frame off the exact rounded length; Opus output is defined to
-    // be `round(frames * 48000 / rate)` long.
-    let expected = (pcm.frames() as u128 * u128::from(RATE) + u128::from(pcm.sample_rate) / 2)
-        / u128::from(pcm.sample_rate);
+    // `resample` gives exactly `round(frames * 48000 / rate)` frames.
     pcm.resample(RATE)?;
-    pcm.samples.resize(expected as usize * channels, 0.0);
 
     let application = match settings.application {
         OpusApplication::Voip => opus_pure::Application::Voip,

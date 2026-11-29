@@ -52,7 +52,7 @@ void main() {
     );
     expect(out.info.channels, 1);
     expect(out.info.sampleRate, 16000);
-    expect(out.info.totalFrames, closeTo(48000, 1));
+    expect(out.info.totalFrames, 48000);
     expect(peak(out.decode().samples), closeTo(0.7079, 1e-4));
     final stereo = owned(out.edit().toStereo().render());
     expect(stereo.info.channels, 2);
@@ -98,7 +98,7 @@ void main() {
     final out = owned(mono.edit().append(open('tone.wav')).render());
     expect(out.info.sampleRate, 8000);
     expect(out.info.channels, 1);
-    expect(out.info.totalFrames, closeTo(2 * 24000, 1));
+    expect(out.info.totalFrames, 2 * 24000);
   });
 
   test('mix extends to the longer part', () {

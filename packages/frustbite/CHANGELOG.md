@@ -32,6 +32,10 @@ so an older native library is refused. Each library grows by about 0.4 MB.
   of silence on Apple. Encoding works in memory. No tags are written. There is
   still no MP3 or AAC output.
 - The showcase saves as WAV, FLAC, or Opus (voice or music, Ogg or CAF).
+- Fix: `resample` (and the rate conversion of `append` and `mix` sources)
+  could give one frame too many, for example 48 001 frames for 1 s at
+  44.1 kHz resampled to 48 kHz. The result is now exactly
+  `round(frames * newRate / oldRate)` frames.
 
 ## 0.0.5
 
