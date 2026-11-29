@@ -194,7 +194,7 @@ impl Decoded {
 
     /// Converts to `target` channels: one is the average; from one, duplicates; otherwise
     /// channel `i` is source channel `i % n`.
-    fn set_channels(&mut self, target: usize) {
+    pub(crate) fn set_channels(&mut self, target: usize) {
         let ch = self.channel_count();
         if target == ch || target == 0 {
             return;
@@ -227,7 +227,7 @@ impl Decoded {
         }
     }
 
-    fn resample(&mut self, rate: u32) -> Result<(), Code> {
+    pub(crate) fn resample(&mut self, rate: u32) -> Result<(), Code> {
         if rate == self.sample_rate {
             return Ok(());
         }
@@ -239,8 +239,12 @@ impl Decoded {
                 return Err(Code::UnsupportedFormat);
             }
             let ch = self.channel_count();
-            let out_frames = u128::from(rate) * frames as u128 / u128::from(self.sample_rate) + 1;
-            check_len(usize::try_from(out_frames * ch as u128).unwrap_or(usize::MAX))?;
+            // The result is exactly `round(frames * rate / source rate)` frames, half up; the
+            // resampler's own output can be a frame longer, so it is cut or padded to that.
+            let out_frames = (frames as u128 * u128::from(rate) + u128::from(self.sample_rate) / 2)
+                / u128::from(self.sample_rate);
+            let out_len = usize::try_from(out_frames * ch as u128).unwrap_or(usize::MAX);
+            check_len(out_len)?;
             let input =
                 InterleavedSlice::new(&self.samples[..], ch, frames).map_err(|_| Code::Unknown)?;
             let mut resampler = Fft::<f32>::new(
@@ -255,6 +259,7 @@ impl Decoded {
                 .process_all(&input, frames, None)
                 .map_err(|_| Code::Unknown)?;
             self.samples = output.take_data();
+            self.samples.resize(out_len, 0.0);
         }
         self.sample_rate = rate;
         Ok(())
@@ -551,7 +556,7 @@ mod tests {
         let mut p = pcm(sine(1000.0, 44_100, 44_100, 0.5), 44_100, 1);
         p.resample(16_000).unwrap();
         assert_eq!(p.sample_rate, 16_000);
-        assert!(p.frames().abs_diff(16_000) <= 1, "{}", p.frames());
+        assert_eq!(p.frames(), 16_000);
         let amplitude = tone_amplitude(&p.samples[1000..15_000], 16_000, 1000.0);
         assert!((amplitude - 0.5).abs() < 0.01, "{amplitude}");
         // A tone above the new Nyquist frequency is filtered out, not aliased.
@@ -559,6 +564,38 @@ mod tests {
         high.resample(16_000).unwrap();
         let alias = tone_amplitude(&high.samples[1000..15_000], 16_000, 4000.0);
         assert!(alias < 0.001, "{alias}");
+    }
+
+    #[test]
+    fn resample_length_is_exact() {
+        // round(frames * new_rate / old_rate), half up, for any channel count.
+        for (from, to, frames, channels, expected) in [
+            (44_100, 48_000, 44_100, 1, 48_000),
+            (44_100, 48_000, 44_100, 2, 48_000),
+            (48_000, 44_100, 48_000, 2, 44_100),
+            (8_000, 48_000, 8_000, 1, 48_000),
+            (44_100, 48_000, 100, 1, 109), // 108.84 rounds up
+            (48_000, 44_100, 100, 1, 92),  // 91.875 rounds up
+            (44_100, 16_000, 44_100, 1, 16_000),
+            (44_100, 16_000, 100, 1, 36), // 36.28; rubato gives 37
+        ] {
+            let mut p = flat(0.25, frames, from, channels);
+            p.resample(to).unwrap();
+            assert_eq!(
+                p.frames(),
+                expected,
+                "{from} -> {to}, {frames} frames, {channels} ch"
+            );
+            assert_eq!(p.samples.len(), expected * channels as usize);
+        }
+    }
+
+    #[test]
+    fn append_converts_to_the_exact_length() {
+        // A 44.1 kHz source appended to a 48 kHz one is resampled to the rounded length.
+        let mut a = flat(0.0, 480, 48_000, 1);
+        a.append(flat(0.1, 44_100, 44_100, 1), 0).unwrap();
+        assert_eq!(a.frames(), 480 + 48_000);
     }
 
     #[test]
@@ -610,7 +647,7 @@ mod tests {
         assert_eq!(&a.samples[8..], &[0.5; 6]);
         let mut a = flat(0.0, 100, 8000, 1);
         a.append(flat(0.0, 160, 16_000, 1), 0).unwrap();
-        assert!(a.frames().abs_diff(180) <= 1, "{}", a.frames());
+        assert_eq!(a.frames(), 180);
     }
 
     #[test]
@@ -665,7 +702,7 @@ mod tests {
             c.resample(16_000).unwrap();
             c.frames()
         };
-        assert!(out.frames().abs_diff(16_000 + 2 * click_frames) <= 1);
+        assert_eq!(out.frames(), 16_000 + 2 * click_frames);
         let peak = out.samples.iter().fold(0.0f32, |m, x| m.max(x.abs()));
         assert!((peak - db_to_amplitude(-3.0)).abs() < 1e-5, "{peak}");
     }

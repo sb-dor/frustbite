@@ -9,13 +9,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::decode::Decoded;
 use crate::edit;
+use crate::encode;
 use crate::error::FrustbiteErrorCode;
 use crate::probe::{FrustbiteAudio, FrustbiteAudioInfo, FrustbiteContainer};
 use crate::wav::{self, FrustbiteWavFormat};
 use crate::waveform::FrustbiteWaveformMode;
 
 /// ABI contract version. Increment for incompatible signatures, layouts, or IDs.
-pub const FRUSTBITE_ABI_VERSION: u32 = 2;
+pub const FRUSTBITE_ABI_VERSION: u32 = 3;
 
 /// Returns `FRUSTBITE_ABI_VERSION`, so the Dart side can refuse a mismatched library.
 #[unsafe(no_mangle)]
@@ -479,6 +480,58 @@ pub unsafe extern "C" fn frustbite_render_wav(
     })
 }
 
+/// Like `frustbite_render_wav`, but encodes the result in the format described by the JSON
+/// object `output` (`output_len` bytes; `{"format":"wav"|"flac"|"opus", ...}` with the format's
+/// own settings) instead of a `FrustbiteWavFormat`. On success `*out` receives `*out_len` bytes
+/// to release with `frustbite_free_bytes`. A malformed or invalid `output` gives
+/// `InvalidParameter`, an Opus output above 2 channels `UnsupportedFormat`, and a failing
+/// encoder `EncodingError`.
+///
+/// # Safety
+/// As for `frustbite_render`; `output` must be valid for reads of `output_len` bytes (it may be
+/// null only when `output_len` is 0, which is an empty and so invalid description); `out` and
+/// `out_len` must be valid for a write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn frustbite_render_encoded(
+    audio: *const FrustbiteAudio,
+    sources: *const *const FrustbiteAudio,
+    sources_len: usize,
+    ops: *const u8,
+    ops_len: usize,
+    output: *const u8,
+    output_len: usize,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> FrustbiteErrorCode {
+    guarded(|| {
+        if out.is_null() || out_len.is_null() || (output.is_null() && output_len > 0) {
+            return FrustbiteErrorCode::InvalidPointer;
+        }
+        let json: &[u8] = if output_len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(output, output_len) }
+        };
+        let output = match encode::parse_output(json) {
+            Ok(output) => output,
+            Err(code) => return code,
+        };
+        match unsafe { render_pcm(audio, sources, sources_len, ops, ops_len) }
+            .and_then(|pcm| encode::encode(pcm, &output))
+        {
+            Ok(bytes) => {
+                let (ptr, len) = leak_bytes(boxed_bytes(bytes));
+                unsafe {
+                    out.write(ptr);
+                    out_len.write(len);
+                }
+                FrustbiteErrorCode::Success
+            }
+            Err(code) => code,
+        }
+    })
+}
+
 /// Finds silent stretches: runs of at least `min_duration_ms` in which every channel stays
 /// below `threshold_db` dBFS (finite and `<= 0`, else `InvalidParameter`). On success `*out`
 /// receives `*out_len` values, a start and an end in microseconds per run (`[start, end)`, so
@@ -579,8 +632,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn abi_version_is_two() {
-        assert_eq!(frustbite_abi_version(), 2);
+    fn abi_version_is_3() {
+        assert_eq!(frustbite_abi_version(), 3);
     }
 
     #[test]
@@ -1012,6 +1065,135 @@ pub(crate) mod tests {
             assert_eq!(source_info.channels, 2);
             frustbite_free(out);
             frustbite_free(click);
+            frustbite_free(audio);
+        }
+    }
+
+    unsafe fn render_encoded(
+        audio: *const FrustbiteAudio,
+        ops: &[u8],
+        output: &[u8],
+    ) -> Result<Vec<u8>, FrustbiteErrorCode> {
+        let (mut bytes, mut len) = (ptr::null_mut(), 0usize);
+        let code = unsafe {
+            frustbite_render_encoded(
+                audio,
+                ptr::null(),
+                0,
+                ops.as_ptr(),
+                ops.len(),
+                output.as_ptr(),
+                output.len(),
+                &mut bytes,
+                &mut len,
+            )
+        };
+        if code != FrustbiteErrorCode::Success {
+            return Err(code);
+        }
+        let data = unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec();
+        unsafe { frustbite_free_bytes(bytes, len) };
+        Ok(data)
+    }
+
+    #[cfg(all(feature = "flac", feature = "opus"))]
+    #[test]
+    fn render_encoded_flac_and_opus() {
+        let audio = open_fixture("tone.wav");
+        let cases: [(&[u8], FrustbiteContainer); 3] = [
+            (br#"{"format":"flac"}"#, FrustbiteContainer::Flac),
+            (
+                br#"{"format":"opus","container":"ogg"}"#,
+                FrustbiteContainer::Ogg,
+            ),
+            (
+                br#"{"format":"opus","container":"caf"}"#,
+                FrustbiteContainer::Caf,
+            ),
+        ];
+        for (output, container) in cases {
+            let bytes = unsafe { render_encoded(audio, b"", output) }.unwrap();
+            assert!(!bytes.is_empty());
+            let reopened = FrustbiteAudio::open_memory(&bytes, None).unwrap();
+            assert_eq!(reopened.info().unwrap().container, container as u32);
+        }
+        unsafe { frustbite_free(audio) };
+    }
+
+    #[cfg(feature = "flac")]
+    #[test]
+    fn render_encoded_applies_ops() {
+        let audio = open_fixture("tone.wav");
+        let flac = br#"{"format":"flac"}"#;
+        let ops = br#"[{"op":"trim","start_us":0,"end_us":100000}]"#;
+        unsafe {
+            let full = render_encoded(audio, b"", flac).unwrap();
+            let trimmed = render_encoded(audio, ops, flac).unwrap();
+            let frames = |bytes: &[u8]| {
+                FrustbiteAudio::open_memory(bytes, None)
+                    .unwrap()
+                    .info()
+                    .unwrap()
+                    .total_frames
+            };
+            assert_eq!(frames(&trimmed), 4_410);
+            assert!(frames(&full) > frames(&trimmed));
+            frustbite_free(audio);
+        }
+    }
+
+    #[test]
+    fn render_encoded_errors() {
+        let audio = open_fixture("tone.wav");
+        let wav = br#"{"format":"wav","sample":"pcm16"}"#;
+        unsafe {
+            let (mut bytes, mut len) = (ptr::null_mut(), 0usize);
+            let call = |output: *const u8, output_len, out, out_len| {
+                frustbite_render_encoded(
+                    audio,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    output,
+                    output_len,
+                    out,
+                    out_len,
+                )
+            };
+            assert_eq!(
+                call(wav.as_ptr(), wav.len(), ptr::null_mut(), &mut len),
+                FrustbiteErrorCode::InvalidPointer
+            );
+            assert_eq!(
+                call(wav.as_ptr(), wav.len(), &mut bytes, ptr::null_mut()),
+                FrustbiteErrorCode::InvalidPointer
+            );
+            assert_eq!(
+                call(ptr::null(), 5, &mut bytes, &mut len),
+                FrustbiteErrorCode::InvalidPointer
+            );
+            assert_eq!(
+                render_encoded(audio, b"", b"{nope").unwrap_err(),
+                FrustbiteErrorCode::InvalidParameter
+            );
+            assert!(bytes.is_null());
+
+            let encoded = render_encoded(audio, b"", wav).unwrap();
+            let (mut wav_bytes, mut wav_len) = (ptr::null_mut(), 0usize);
+            let code = frustbite_render_wav(
+                audio,
+                ptr::null(),
+                0,
+                ptr::null(),
+                0,
+                0,
+                &mut wav_bytes,
+                &mut wav_len,
+            );
+            assert_eq!(code, FrustbiteErrorCode::Success);
+            assert_eq!(encoded, std::slice::from_raw_parts(wav_bytes, wav_len));
+            frustbite_free_bytes(wav_bytes, wav_len);
             frustbite_free(audio);
         }
     }

@@ -166,6 +166,19 @@ extension type _Exports._(JSObject _) implements JSObject {
     int outLen,
   );
 
+  @JS('frustbite_render_encoded')
+  external int renderEncoded(
+    int audio,
+    int sources,
+    int sourcesLen,
+    int ops,
+    int opsLen,
+    int output,
+    int outputLen,
+    int out,
+    int outLen,
+  );
+
   @JS('frustbite_detect_silence')
   external int detectSilence(
     int audio,
@@ -495,6 +508,44 @@ final class WasmRuntime {
     } finally {
       _freeBytes(ptr, len);
     }
+  });
+
+  /// Renders [handle] with [ops] and encodes it as the JSON [output]
+  /// describes.
+  Uint8List renderEncoded(
+    int handle,
+    List<int> sources,
+    Uint8List ops,
+    Uint8List output,
+  ) => _withAlloc(output.length, 1, (outputPtr) {
+    JSUint8Array(_memory, outputPtr, output.length).setFrom(output.toJS);
+    return _withRenderBlock(sources, ops, (block, sourcesPtr, opsPtr) {
+      const context = 'operation: encode';
+      checkError(
+        _call(
+          context,
+          () => _exports.renderEncoded(
+            handle,
+            sourcesPtr,
+            sources.length,
+            opsPtr,
+            ops.length,
+            outputPtr,
+            output.length,
+            block,
+            block + _word,
+          ),
+        ),
+        context,
+      );
+      final ptr = _u32(block);
+      final len = _u32(block + _word);
+      try {
+        return _copyBytes(ptr, len);
+      } finally {
+        _freeBytes(ptr, len);
+      }
+    });
   });
 
   /// Silent stretches of [handle].

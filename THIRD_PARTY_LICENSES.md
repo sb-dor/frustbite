@@ -110,6 +110,7 @@ SOFTWARE.
 | flate2 | 1.1.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/flate2-rs |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | https://github.com/rust-lang-nursery/lazy-static.rs |
+| libflac-rs | 0.143.1 | BSD-3-Clause | https://github.com/danifunker/libflac-rs |
 | lofty | 0.25.5 | MIT OR Apache-2.0 | https://github.com/Serial-ATA/lofty-rs |
 | lofty_attr | 0.13.0 | MIT OR Apache-2.0 | https://github.com/Serial-ATA/lofty-rs |
 | log | 0.4.35 | MIT OR Apache-2.0 | https://github.com/rust-lang/log |
@@ -144,6 +145,7 @@ SOFTWARE.
 | symphonia-codec-vorbis | 0.6.1 | MPL-2.0 | https://github.com/pdeljanov/Symphonia |
 | symphonia-common | 0.6.1 | MPL-2.0 | https://github.com/pdeljanov/Symphonia |
 | symphonia-core | 0.6.1 | MPL-2.0 | https://github.com/pdeljanov/Symphonia |
+| symphonia-format-caf | 0.6.1 | MPL-2.0 | https://github.com/pdeljanov/Symphonia |
 | symphonia-format-isomp4 | 0.6.1 | MPL-2.0 | https://github.com/pdeljanov/Symphonia |
 | symphonia-format-mkv | 0.6.1 | MPL-2.0 | https://github.com/pdeljanov/Symphonia |
 | symphonia-format-ogg | 0.6.1 | MPL-2.0 | https://github.com/pdeljanov/Symphonia |
@@ -1668,6 +1670,52 @@ DEALINGS IN THE SOFTWARE.
 
 ### License text 24
 
+Applies to: libflac-rs 0.143.1.
+
+~~~~text
+BSD 3-Clause License
+
+Copyright (c) 2026, Dani Sarfati
+All rights reserved.
+
+This is a port of libFLAC (the reference Free Lossless Audio Codec library),
+Copyright (C) 2000-2009 Josh Coalson, Copyright (C) 2011-2023 Xiph.Org
+Foundation. The Ogg-FLAC support additionally ports the relevant paging logic of
+libogg, Copyright (C) 2002-2018 Xiph.Org Foundation. Both libFLAC and libogg are
+licensed under the BSD 3-Clause License, and the Xiph.Org copyrights are retained
+as required. This port carries no other upstream code: the C sources under cref/
+(when present) — including the vendored libFLAC and libogg used to build the
+differential test oracle — are development-only and are not part of the
+distributed library.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+~~~~
+
+### License text 25
+
 Applies to: lofty 0.25.5, lofty_attr 0.13.0, ogg_pager 0.8.0.
 
 ~~~~text
@@ -1694,7 +1742,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-### License text 25
+### License text 26
 
 Applies to: miniz_oxide 0.9.1.
 
@@ -1877,7 +1925,7 @@ Applies to: miniz_oxide 0.9.1.
    END OF TERMS AND CONDITIONS
 ~~~~
 
-### License text 26
+### License text 27
 
 Applies to: miniz_oxide 0.9.1.
 
@@ -1898,38 +1946,6 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ~~~~
 
-### License text 27
-
-Applies to: miniz_oxide 0.9.1.
-
-~~~~text
-MIT License
-
-Copyright 2013-2014 RAD Game Tools and Valve Software
-Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
-Copyright (c) 2017 Frommi
-Copyright (c) 2017-2024 oyvindln
-
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-~~~~
-
 ### License text 28
 
 Applies to: miniz_oxide 0.9.1.
@@ -1941,6 +1957,7 @@ Copyright 2013-2014 RAD Game Tools and Valve Software
 Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
 Copyright (c) 2017 Frommi
 Copyright (c) 2017-2024 oyvindln
+
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -1962,6 +1979,37 @@ SOFTWARE.
 ~~~~
 
 ### License text 29
+
+Applies to: miniz_oxide 0.9.1.
+
+~~~~text
+MIT License
+
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+Copyright (c) 2017 Frommi
+Copyright (c) 2017-2024 oyvindln
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~~
+
+### License text 30
 
 Applies to: opus-pure 0.2.5.
 
@@ -2016,7 +2064,7 @@ Broadcom Corporation:
 https://datatracker.ietf.org/ipr/1526/
 ~~~~
 
-### License text 30
+### License text 31
 
 Applies to: primal-check 0.3.4.
 
@@ -2048,7 +2096,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-### License text 31
+### License text 32
 
 Applies to: realfft 3.5.1.
 
@@ -2076,7 +2124,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-### License text 32
+### License text 33
 
 Applies to: rubato 5.1.0.
 
@@ -2284,7 +2332,7 @@ Applies to: rubato 5.1.0.
    limitations under the License.
 ~~~~
 
-### License text 33
+### License text 34
 
 Applies to: rubato 5.1.0.
 
@@ -2310,7 +2358,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-### License text 34
+### License text 35
 
 Applies to: rubato 5.1.0.
 
@@ -2323,7 +2371,7 @@ This project is dual-licensed under either of:
 You may choose either license, at your option.
 ~~~~
 
-### License text 35
+### License text 36
 
 Applies to: rustfft 6.4.1, strength_reduce 0.2.4.
 
@@ -2349,7 +2397,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-### License text 36
+### License text 37
 
 Applies to: simd-adler32 0.3.10.
 
@@ -2377,7 +2425,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-### License text 37
+### License text 38
 
 Applies to: smallvec 1.16.6.
 
@@ -2409,9 +2457,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-### License text 38
+### License text 39
 
-Applies to: symphonia 0.6.1, symphonia-bundle-flac 0.6.1, symphonia-bundle-mp3 0.6.1, symphonia-codec-aac 0.6.1, symphonia-codec-alac 0.6.1, symphonia-codec-pcm 0.6.1, symphonia-codec-vorbis 0.6.1, symphonia-common 0.6.1, symphonia-core 0.6.1, symphonia-format-isomp4 0.6.1, symphonia-format-mkv 0.6.1, symphonia-format-ogg 0.6.1, symphonia-format-riff 0.6.1, symphonia-metadata 0.6.1.
+Applies to: symphonia 0.6.1, symphonia-bundle-flac 0.6.1, symphonia-bundle-mp3 0.6.1, symphonia-codec-aac 0.6.1, symphonia-codec-alac 0.6.1, symphonia-codec-pcm 0.6.1, symphonia-codec-vorbis 0.6.1, symphonia-common 0.6.1, symphonia-core 0.6.1, symphonia-format-caf 0.6.1, symphonia-format-isomp4 0.6.1, symphonia-format-mkv 0.6.1, symphonia-format-ogg 0.6.1, symphonia-format-riff 0.6.1, symphonia-metadata 0.6.1.
 
 ~~~~text
 Mozilla Public License Version 2.0
@@ -2789,7 +2837,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ~~~~
 
-### License text 39
+### License text 40
 
 Applies to: transpose 0.2.3.
 
@@ -2997,7 +3045,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ~~~~
 
-### License text 40
+### License text 41
 
 Applies to: transpose 0.2.3.
 
@@ -3029,7 +3077,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
-### License text 41
+### License text 42
 
 Applies to: unicode-ident 1.0.27.
 
@@ -3075,7 +3123,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ~~~~
 
-### License text 42
+### License text 43
 
 Applies to: visibility 0.1.1.
 
@@ -3283,7 +3331,7 @@ Applies to: visibility 0.1.1.
    limitations under the License.
 ~~~~
 
-### License text 43
+### License text 44
 
 Applies to: visibility 0.1.1.
 
@@ -3311,7 +3359,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-### License text 44
+### License text 45
 
 Applies to: visibility 0.1.1.
 
@@ -3319,7 +3367,7 @@ Applies to: visibility 0.1.1.
 No license.
 ~~~~
 
-### License text 45
+### License text 46
 
 Applies to: visibility 0.1.1.
 
@@ -3345,7 +3393,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ~~~~
 
-### License text 46
+### License text 47
 
 Applies to: windowfunctions 0.1.1.
 
@@ -3371,7 +3419,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-### License text 47
+### License text 48
 
 Applies to: zlib-rs 0.6.8.
 

@@ -1,7 +1,8 @@
 # Roadmap
 
 Stage 1 (reading), distribution v2 (version 0.0.2: bundled prebuilt
-libraries, offline hermetic builds) and stage 2 (editing, version 0.0.3) are done. The rulings behind them are in
+libraries, offline hermetic builds), stage 2 (editing, version 0.0.3) and the
+encoders of stage 3 are done. The rulings behind them are in
 [DECISIONS.md](DECISIONS.md). Each stage ends in a working state, with tests
 green on every CI target.
 
@@ -21,12 +22,17 @@ Follow-ups left for later: loudness normalization (`normalizeLoudness`, LUFS),
 
 ### Stage 3: Writing
 
-Encoders for flac and opus (wav is written since stage 2), with `encode` and `saveToFile`, and tag
-writing without re-encoding. Tags are rewritten through `lofty`, and the result
+**Encoders (done, unreleased).** FLAC (libflac-rs) and Opus (opus-pure, in Ogg
+or CAF) with `encode` and `saveAs`, an `AudioOutput` for the settings, voice and
+music presets, and Opus in CAF for iPhone (W-A to W-H in DECISIONS). Error code
+7 is `EncodingError`; ABI version 3.
+
+**Tag writing (open).** Tags are rewritten through `lofty`, and the result
 goes to a **new** file by default (`writeTags(tags, to: path)`). Changing the
 source file needs an explicit `inPlace: true`, which writes a temporary file and
 replaces the original atomically, so a failure never damages the user's data.
-Error code 7 (`EncodingError`) is reserved for this stage.
+Encoded files carry no tags until then. MP3 and AAC output stay out until a
+pure-Rust encoder with a fitting license exists.
 
 ### Stage 4: Large files and CLI
 

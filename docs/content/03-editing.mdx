@@ -1,6 +1,6 @@
 ---
 title: Editing
-description: Trim, join, mix, fade, normalize, resample and save as WAV.
+description: Trim, join, mix, fade, normalize, resample and save as WAV, FLAC or Opus.
 ---
 
 Frustbite edits audio as a lazy chain of operations. `audio.edit()` starts the
@@ -31,8 +31,11 @@ try {
 | `render()` | A new `Frustbite` that holds the result. Dispose it when done. |
 | `toWav(format: ...)` | The result as WAV file bytes (`Uint8List`). |
 | `saveWav(path, format: ...)` | Writes the result to a WAV file. Native only. |
+| `encode(output)` | The result as the bytes of a WAV, FLAC or Opus file. See [Encoding](#encoding). |
+| `saveAs(path, output)` | Writes the result to a WAV, FLAC or Opus file. Native only. |
 
-Each one has an async form (`renderAsync`, `toWavAsync`, `saveWavAsync`) that
+Each one has an async form (`renderAsync`, `toWavAsync`, `saveWavAsync`,
+`encodeAsync`, `saveAsAsync`) that
 runs on a background isolate. None of the sources in the chain can be disposed
 while an async call runs.
 
@@ -156,6 +159,64 @@ result throws `InvalidParameterException`. An edit that would grow past what a
 source rate between 1 kHz and 768 kHz. Otherwise it throws
 `UnsupportedFormatException`.
 
+## Encoding
+
+`encode` and `saveAs` write WAV, FLAC or Opus. They exist on `Frustbite` (a
+source as it is) and on `AudioEdit` (the result of an edit). What to write is
+an `AudioOutput`:
+
+```dart
+final voice = await clip
+    .edit()
+    .trimSilence()
+    .normalize()
+    .encodeAsync(AudioOutput.opusVoice());
+
+audio.saveAs('song.flac', const AudioOutput.flac(level: 8));
+audio.saveAs('voice.caf', AudioOutput.opusVoice(container: OpusContainer.caf));
+await audio
+    .edit()
+    .trim(end: const Duration(seconds: 30))
+    .saveAsAsync('clip.ogg', AudioOutput.opusMusic(bitrate: 128000));
+```
+
+| Output | Settings |
+| --- | --- |
+| `AudioOutput.wav()` | `format`: `WavFormat.pcm16` (default), `pcm24` or `float32`. |
+| `AudioOutput.flac()` | `level` 0 to 8 (default 5), `bitDepth`: `FlacBitDepth.bits16` (default) or `bits24`. Lossless, up to 8 channels. |
+| `AudioOutput.opusVoice()` | Mono, 24 kbps, speech mode. |
+| `AudioOutput.opusMusic()` | The source's channels (up to 2), 96 kbps, music mode. |
+
+Both Opus presets take `bitrate` (6000 to 510000 bits per second), `container`
+(`OpusContainer.ogg`, the default, or `OpusContainer.caf`), `complexity` (0 to
+10, default 10) and `vbr` (default on). `opusMusic` also takes `channels` (1 or
+2). A setting out of range throws `ArgumentError` when `encode` or `saveAs` is
+called. `output.fileExtension` (`wav`, `flac`, `ogg`, `caf`) and
+`output.mimeType` help name and send the result; `saveAs` does not look at the
+file name. A failing encoder throws `EncodingException`.
+
+Things to know:
+
+- Opus is always encoded at 48 kHz. A source at another rate is resampled first,
+  and the decoded length matches the source.
+- Opus from more than two channels: mono output averages all of them; stereo
+  output throws `UnsupportedFormatException`. FLAC takes up to 8 channels.
+- Encoding works in memory, like the rest of editing. No tags are written yet.
+- An empty result saved as FLAC is a valid file that frustbite cannot open
+  again.
+
+### Ogg or CAF for Opus
+
+Opus in Ogg is the standard container: Android, browsers, Telegram, WhatsApp
+and VLC play it. On Apple, FLAC and Opus in CAF played through `AVAudioFile`,
+`AVAudioPlayer` and `AVPlayer` (what Flutter player packages use) on the iOS
+26.5 simulator. Opus in Ogg played through `AVPlayer`, but `AVAudioPlayer`
+rejected a stereo music file, and support on older iOS versions is not
+documented. Public sources put Opus in CAF at iOS 11 and later.
+
+Use CAF for a file an iPhone plays without extra apps, and Ogg everywhere
+else. frustbite reads both.
+
 ## Memory and the web
 
 Editing decodes the source and every appended or mixed source fully into
@@ -165,8 +226,8 @@ for large files is planned for a later stage. `detectSilence` already streams.
 On the web, editing works the same way through `frustbite.wasm`, with three
 differences:
 
-- `saveWav` throws `UnsupportedError`. Use `toWav` and hand the bytes to the
-  browser, as a download or an upload.
+- `saveWav` and `saveAs` throw `UnsupportedError`. Use `toWav` or `encode` and
+  hand the bytes to the browser, as a download or an upload.
 - The async forms run on the main thread in a later event-loop turn.
 - All sources in one chain must be opened after the same
   `Frustbite.initialize()`.

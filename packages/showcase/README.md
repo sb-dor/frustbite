@@ -5,7 +5,7 @@ and see its codec info, tags, cover art and a waveform. **Edit** opens the
 editor: drag the handles on the waveform to trim, add fades, trim silence,
 convert to mono, resample or normalize, then **Apply** to see the result. Play
 the source and the result, and save the result as a 16-bit, 24-bit or float
-WAV.
+WAV, as FLAC, or as Opus (voice or music preset, in Ogg or CAF).
 
 frustbite does not play audio, so the app plays the WAV bytes from `toWav()`
 with [`audioplayers`](https://pub.dev/packages/audioplayers). That dependency
@@ -34,7 +34,7 @@ The app calls `Frustbite.initialize()` at start-up, which loads `frustbite.wasm`
 ## macOS
 
 The sandbox entitlements include `com.apple.security.files.user-selected.read-write`
-so that "Open file" can read the picked file and "Save WAV" can write the result.
+so that "Open file" can read the picked file and "Save" can write the result.
 
 ## Samples
 

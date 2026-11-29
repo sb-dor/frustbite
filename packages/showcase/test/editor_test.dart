@@ -55,7 +55,7 @@ Future<void> _openEditor(
   await tester.pumpWidget(
     ShowcaseApp(
       playback: () => playback ?? _FakePlayback(),
-      saveFile: saveFile ?? (_, _) async => false,
+      saveFile: saveFile ?? (_, _, _) async => false,
     ),
   );
   await tester.tap(find.text('demo.mp3'));
@@ -100,29 +100,63 @@ void main() {
     expect(_text(tester, 'result-duration'), startsWith('0:04'));
   });
 
-  testWidgets('saves the result as WAV bytes named after the source', (tester) async {
-    String? savedName;
-    Uint8List? savedBytes;
+  Future<(String, Uint8List, String)> saveAs(WidgetTester tester, String? format) async {
+    (String, Uint8List, String)? saved;
     await _openEditor(
       tester,
-      saveFile: (name, bytes) async {
-        savedName = name;
-        savedBytes = bytes;
+      saveFile: (name, bytes, mime) async {
+        saved = (name, bytes, mime);
         return true;
       },
     );
     await _applyAndWait(tester);
+    if (format != null) {
+      await tester.tap(find.byKey(const ValueKey('output-format')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(format).last);
+      await tester.pumpAndSettle();
+    }
 
     await tester.tap(find.byKey(const ValueKey('save')));
     final deadline = DateTime.now().add(const Duration(seconds: 10));
-    while (savedBytes == null) {
+    while (saved == null) {
       expect(DateTime.now().isBefore(deadline), isTrue, reason: 'never saved');
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump();
     }
+    return saved!;
+  }
 
-    expect(savedName, 'demo-edited.wav');
-    expect(ascii.decode(savedBytes!.sublist(0, 4)), 'RIFF');
+  testWidgets('saves the result as WAV bytes named after the source', (tester) async {
+    final (name, bytes, mime) = await saveAs(tester, null);
+
+    expect(name, 'demo-edited.wav');
+    expect(mime, 'audio/wav');
+    expect(ascii.decode(bytes.sublist(0, 4)), 'RIFF');
+  });
+
+  testWidgets('saves the result as FLAC', (tester) async {
+    final (name, bytes, mime) = await saveAs(tester, 'FLAC');
+
+    expect(name, 'demo-edited.flac');
+    expect(mime, 'audio/flac');
+    expect(ascii.decode(bytes.sublist(0, 4)), 'fLaC');
+  });
+
+  testWidgets('saves the result as Ogg Opus', (tester) async {
+    final (name, bytes, mime) = await saveAs(tester, 'Opus voice');
+
+    expect(name, 'demo-edited.ogg');
+    expect(mime, 'audio/ogg');
+    expect(ascii.decode(bytes.sublist(0, 4)), 'OggS');
+  });
+
+  testWidgets('saves the result as CAF Opus', (tester) async {
+    final (name, bytes, mime) = await saveAs(tester, 'Opus voice (CAF)');
+
+    expect(name, 'demo-edited.caf');
+    expect(mime, 'audio/x-caf');
+    expect(ascii.decode(bytes.sublist(0, 4)), 'caff');
   });
 
   testWidgets('plays the source as WAV', (tester) async {

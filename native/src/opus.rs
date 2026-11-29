@@ -1,7 +1,8 @@
 //! Opus decoding: `opus-pure` wrapped as a Symphonia `AudioDecoder`.
 //!
 //! Output is planar `f32` at 48 kHz. Pre-skip and end trimming are done by the caller
-//! (see `native/RESEARCH.md`); the decoder only applies the `OpusHead` output gain.
+//! (see `native/RESEARCH.md`); the decoder only applies the `OpusHead` output gain. The stream
+//! layout comes from an `OpusHead` (Ogg, WebM) or Apple's Opus magic cookie (CAF).
 //! Keep this module small: it is meant to be replaceable by `symphonia-opus`.
 
 use std::sync::LazyLock;
@@ -79,6 +80,31 @@ impl OpusHead {
     }
 }
 
+/// Apple's Opus magic cookie (CAF `kuki`): seven big-endian u32, `0x800, rate, frames per
+/// packet, -1000, channels, 0, 0`. It has no pre-skip (CAF states it as `pakt` priming) and
+/// no output gain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppleCookie {
+    /// The rate the CAF counts its frames at (the `desc` rate); decoding is still 48 kHz.
+    pub rate: u32,
+    pub channels: u32,
+}
+
+impl AppleCookie {
+    /// Parses `data`, or `None` when it is not Apple's cookie.
+    pub fn parse(data: &[u8]) -> Option<Self> {
+        if data.len() != 28 || data[..4] != 0x800u32.to_be_bytes() {
+            return None;
+        }
+        let field =
+            |at: usize| u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+        Some(Self {
+            rate: field(4),
+            channels: field(16),
+        })
+    }
+}
+
 /// Symphonia decoder for Opus streams with mapping family 0.
 pub struct OpusDecoder {
     params: AudioCodecParameters,
@@ -93,16 +119,23 @@ impl OpusDecoder {
         if params.codec != CODEC_ID_OPUS {
             return unsupported_error("opus: invalid codec");
         }
-        // Never guess the layout: it must come from a valid OpusHead.
+        // Never guess the layout: it must come from a valid OpusHead or Apple cookie.
         let Some(extra) = params.extra_data.as_deref() else {
             return Err(Error::DecodeError("opus: missing OpusHead"));
         };
-        let head = OpusHead::parse(extra)?;
-        let channels = usize::from(head.channels);
+        let (channels, output_gain) = match AppleCookie::parse(extra).map(|c| c.channels) {
+            Some(0) => return Err(Error::DecodeError("opus: Apple cookie has zero channels")),
+            Some(channels @ 1..=2) => (channels as usize, 0),
+            Some(_) => return unsupported_error("opus: more than two channels in CAF"),
+            None => {
+                let head = OpusHead::parse(extra)?;
+                (usize::from(head.channels), head.output_gain)
+            }
+        };
 
         let mut inner = opus_pure::OpusDecoder::new(OUTPUT_RATE as i32, channels)
             .map_err(|_| Error::DecodeError("opus: cannot create decoder"))?;
-        inner.gain_q8 = i32::from(head.output_gain);
+        inner.gain_q8 = i32::from(output_gain);
 
         let layout = if channels == 1 {
             Channels::Positioned(Position::FRONT_CENTER)
@@ -222,6 +255,48 @@ mod tests {
             OpusHead::parse(&head(1, 6, 1)),
             Err(Error::Unsupported(_))
         ));
+    }
+
+    fn cookie(channels: u32) -> Vec<u8> {
+        [0x800u32, 48_000, 960, (-1000i32) as u32, channels, 0, 0]
+            .iter()
+            .flat_map(|field| field.to_be_bytes())
+            .collect()
+    }
+
+    #[test]
+    fn reads_apple_cookie() {
+        let parsed = |channels| AppleCookie::parse(&cookie(channels));
+        assert_eq!(
+            parsed(1),
+            Some(AppleCookie {
+                rate: 48_000,
+                channels: 1
+            })
+        );
+        assert_eq!(parsed(2).map(|c| c.channels), Some(2));
+        // A 24-byte cookie, or one without the 0x800 marker, is not Apple's.
+        assert_eq!(AppleCookie::parse(&cookie(2)[..24]), None);
+        let mut other = cookie(2);
+        other[2] = 0;
+        assert_eq!(AppleCookie::parse(&other), None);
+        assert_eq!(AppleCookie::parse(&head(1, 2, 0)), None);
+    }
+
+    #[test]
+    fn decoder_accepts_apple_cookie() {
+        let make = |channels| {
+            let mut params = AudioCodecParameters::new();
+            params
+                .for_codec(CODEC_ID_OPUS)
+                .with_extra_data(cookie(channels).into_boxed_slice());
+            OpusDecoder::try_new(&params, &AudioDecoderOptions::default())
+        };
+        let decoder = make(2).unwrap();
+        assert_eq!(decoder.channels, 2);
+        assert_eq!(decoder.inner.gain_q8, 0);
+        assert!(matches!(make(3), Err(Error::Unsupported(_))));
+        assert!(make(0).is_err());
     }
 
     #[test]

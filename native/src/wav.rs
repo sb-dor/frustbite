@@ -42,7 +42,7 @@ const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
 
 /// Scales `x` to a signed integer of `bits` bits: `round(x * 2^(bits-1))`, clamped. Readers
 /// divide by `2^(bits-1)`, so an integer WAV read and written back at its depth is unchanged.
-fn quantize(x: f32, bits: u32) -> i32 {
+pub(crate) fn quantize(x: f32, bits: u32) -> i32 {
     let scale = f64::from(1u32 << (bits - 1));
     let value = (f64::from(x) * scale).round();
     // NaN becomes 0 through the saturating cast.

@@ -10,15 +10,16 @@
 </p>
 
 **Read and edit audio from pure Dart: info, tags, cover art, waveforms, PCM,
-and a lazy editing pipeline with WAV output, powered by a Rust core through FFI
+and a lazy editing pipeline with WAV, FLAC and Opus output, powered by a Rust core through FFI
 and WebAssembly.**
 
 - Decodes MP3, AAC-LC (M4A, ADTS), ALAC, FLAC, Vorbis, Opus and WAV
 - Waveforms (peak or RMS) with bounded memory, even for hour-long files
 - Tags and embedded cover art
 - Editing in one native call: trim, join with crossfades, mix, fade, normalize,
-  resample, mono/stereo, silence trimming and detection; save as 16/24-bit or
-  float WAV
+  resample, mono/stereo, silence trimming and detection
+- Encoding: save as WAV (16/24-bit or float), FLAC or Opus (Ogg or CAF), with
+  `encode` and `saveAs`
 - Async: `waveformAsync`, `decodeAsync`, `renderAsync` and friends run on a
   background isolate
 - Android, iOS, macOS, Linux, Windows and the web (dart2js and dart2wasm)
@@ -58,15 +59,17 @@ More in [Why frustbite](packages/frustbite/README.md#why-frustbite).
 
 ## What it does not do
 
-frustbite does not play or record audio, and it writes WAV only for now. For
-playback, hand the bytes from `toWav()` to a player package such as
+frustbite does not play or record audio, and it writes WAV, FLAC and Opus but
+not MP3 or AAC. For playback, hand the bytes from `toWav()` to a player package such as
 `audioplayers`, `just_audio` or `media_kit`. See
 [What frustbite does not do](packages/frustbite/README.md#what-frustbite-does-not-do).
 
 WAV is sound with no compression: about 10 MB a minute, but it loses nothing
-and plays on almost every device. FLAC (lossless, about half the size) and Opus
-(lossy, the smallest) come next. MP3 and AAC output wait for a pure-Rust encoder
-with a fitting license. What each format is and why, in
+and plays on almost every device. FLAC is lossless and about half the size.
+Opus is lossy and the smallest: a voice message is about 0.2 MB a minute. Opus
+in Ogg plays on Android and in browsers; Opus in CAF plays on an iPhone without
+extra apps. MP3 and AAC output wait for a pure-Rust encoder with a fitting
+license. What each format is and why, in
 [Output formats](packages/frustbite/README.md#output-formats-wav-flac-opus-mp3-and-aac).
 
 ## Showcase
@@ -74,7 +77,8 @@ with a fitting license. What each format is and why, in
 The [Flutter showcase](packages/showcase/README.md), pictured at the top, opens
 an audio file or a bundled sample and shows its stream info, tags, cover art and
 waveform. Its editor trims, fades, normalizes, resamples and converts to mono,
-plays the source and the result, and saves the result as WAV. Playback in the
+plays the source and the result, and saves the result as WAV, FLAC or Opus.
+Playback in the
 showcase uses `audioplayers`; the frustbite package does not depend on it.
 
 ## Benchmarks

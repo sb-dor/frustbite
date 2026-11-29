@@ -4,7 +4,7 @@ import 'enums.dart';
 ///
 /// New members may be added in minor versions, so do not switch exhaustively
 /// over this without a default case.
-enum AudioContainer { mp3, mp4, flac, ogg, wav, mkv, adts }
+enum AudioContainer { mp3, mp4, flac, ogg, wav, mkv, adts, caf }
 
 /// Codec of the audio stream.
 ///
@@ -50,6 +50,7 @@ extension AudioContainerWire on AudioContainer {
     AudioContainer.wav => FrustbiteContainer.wav,
     AudioContainer.mkv => FrustbiteContainer.mkv,
     AudioContainer.adts => FrustbiteContainer.adts,
+    AudioContainer.caf => FrustbiteContainer.caf,
   }.value;
 
   static AudioContainer fromWire(int value) =>
@@ -61,6 +62,7 @@ extension AudioContainerWire on AudioContainer {
         FrustbiteContainer.wav => AudioContainer.wav,
         FrustbiteContainer.mkv => AudioContainer.mkv,
         FrustbiteContainer.adts => AudioContainer.adts,
+        FrustbiteContainer.caf => AudioContainer.caf,
       };
 }
 

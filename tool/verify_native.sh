@@ -32,7 +32,7 @@ target="${2:?usage: tool/verify_native.sh <file> <target>}"
 # The exported C functions: every `frustbite_*` function in native/src/ffi.rs
 # (wasm_alloc.rs adds two more, but only on wasm32). Change it together with the
 # FFI surface.
-EXPECTED_EXPORTS=16
+EXPECTED_EXPORTS=17
 # Mirror macOSTargetVersion and iOSTargetVersion in
 # packages/frustbite/lib/src/hook/target_versions.dart.
 MACOS_MINOS=13.0

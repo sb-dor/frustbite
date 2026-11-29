@@ -100,9 +100,9 @@ Uint8List _module(
   ),
 ]);
 
-/// A module whose only export is `frustbite_abi_version() => 3`.
-Uint8List abiThreeModule() => _module([
-  ('frustbite_abi_version', [], [_i32], [0x41, 3]),
+/// A module whose only export is `frustbite_abi_version() => 2`.
+Uint8List abiTwoModule() => _module([
+  ('frustbite_abi_version', [], [_i32], [0x41, 2]),
 ]);
 
 /// A fake engine with the current ABI that opens anything (handle 1234) and
@@ -230,8 +230,8 @@ void main() {
         throwsA(_stateError(contains('no usable ABI version'))),
       );
       await expectLater(
-        Frustbite.initialize(wasmBytes: abiThreeModule()),
-        throwsA(_stateError(contains('expected $frustbiteAbiVersion, got 3'))),
+        Frustbite.initialize(wasmBytes: abiTwoModule()),
+        throwsA(_stateError(contains('expected $frustbiteAbiVersion, got 2'))),
       );
       await expectLater(
         Frustbite.initialize(wasmUri: Uri.parse('missing.wasm')),
@@ -602,6 +602,48 @@ void main() {
         expect(silence, hasLength(1));
         expect(silence.single.start, Duration.zero);
         expect(tone.detectSilence(), isEmpty);
+      });
+
+      test('encode FLAC, Ogg and CAF round trips', () async {
+        final tone = open('tone.wav');
+        final flac = Frustbite.fromMemory(
+          tone.encode(const AudioOutput.flac()),
+        );
+        addTearDown(flac.dispose);
+        expect(flac.info.container, AudioContainer.flac);
+        expect(flac.decode().samples, tone.decode().samples);
+        for (final container in OpusContainer.values) {
+          final bytes = await tone.encodeAsync(
+            AudioOutput.opusVoice(container: container),
+          );
+          final opus = Frustbite.fromMemory(bytes);
+          addTearDown(opus.dispose);
+          expect(
+            opus.info.container,
+            container == OpusContainer.ogg
+                ? AudioContainer.ogg
+                : AudioContainer.caf,
+          );
+          expect(opus.info.codec, AudioCodec.opus);
+          expect(opus.info.channels, 1);
+          expect(opus.info.totalFrames, 144000);
+        }
+        expect(
+          () => tone.encode(const AudioOutput.flac(level: 9)),
+          throwsArgumentError,
+        );
+      });
+
+      test('saveAs is unsupported', () async {
+        final tone = open('tone.wav');
+        expect(
+          () => tone.saveAs('out.flac', const AudioOutput.flac()),
+          throwsUnsupportedError,
+        );
+        await expectLater(
+          tone.saveAsAsync('out.flac', const AudioOutput.flac()),
+          throwsUnsupportedError,
+        );
       });
 
       test('saveWav is unsupported; bad parameters keep their type', () {

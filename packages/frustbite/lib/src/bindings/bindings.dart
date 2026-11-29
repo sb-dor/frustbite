@@ -235,6 +235,42 @@ external int frustbite_render(
   ffi.Pointer<ffi.Pointer<FrustbiteAudio>> out,
 );
 
+/// Like `frustbite_render_wav`, but encodes the result in the format described by the JSON
+/// object `output` (`output_len` bytes; `{"format":"wav"|"flac"|"opus", ...}` with the format's
+/// own settings) instead of a `FrustbiteWavFormat`. On success `*out` receives `*out_len` bytes
+/// to release with `frustbite_free_bytes`. A malformed or invalid `output` gives
+/// `InvalidParameter`, an Opus output above 2 channels `UnsupportedFormat`, and a failing
+/// encoder `EncodingError`.
+///
+/// # Safety
+/// As for `frustbite_render`; `output` must be valid for reads of `output_len` bytes (it may be
+/// null only when `output_len` is 0, which is an empty and so invalid description); `out` and
+/// `out_len` must be valid for a write.
+@ffi.Native<
+  ffi.Uint32 Function(
+    ffi.Pointer<FrustbiteAudio>,
+    ffi.Pointer<ffi.Pointer<FrustbiteAudio>>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+    ffi.Pointer<ffi.Size>,
+  )
+>()
+external int frustbite_render_encoded(
+  ffi.Pointer<FrustbiteAudio> audio,
+  ffi.Pointer<ffi.Pointer<FrustbiteAudio>> sources,
+  int sources_len,
+  ffi.Pointer<ffi.Uint8> ops,
+  int ops_len,
+  ffi.Pointer<ffi.Uint8> output,
+  int output_len,
+  ffi.Pointer<ffi.Pointer<ffi.Uint8>> out,
+  ffi.Pointer<ffi.Size> out_len,
+);
+
 /// Like `frustbite_render`, but returns the result as WAV file bytes in `format` (a
 /// `FrustbiteWavFormat` value) instead of a handle. With no operations it converts any source to
 /// WAV. On success `*out` receives `*out_len` bytes to release with `frustbite_free_bytes`. Integer
@@ -302,7 +338,7 @@ external int frustbite_waveform(
   ffi.Pointer<ffi.Size> out_len,
 );
 
-const int FRUSTBITE_ABI_VERSION = 2;
+const int FRUSTBITE_ABI_VERSION = 3;
 
 const int FRUSTBITE_FORMAT_DETECT = 4294967295;
 
@@ -337,7 +373,7 @@ final class FrustbiteAudioInfo extends ffi.Struct {
 
   /// Frames per channel, with encoder delay and padding trimmed as far as the container
   /// allows:
-  /// - exact: WAV, FLAC, MP3 with a LAME/Xing header, Vorbis, Ogg Opus and ALAC;
+  /// - exact: WAV, FLAC, MP3 with a LAME/Xing header, Vorbis, Ogg Opus, CAF Opus and ALAC;
   /// - includes the 1024-frame encoder priming: AAC in MP4 (m4a, from the mdhd duration
   /// without the edit list) and ADTS; decoding yields priming plus padding, so it is not
   /// exactly the number of playable frames;

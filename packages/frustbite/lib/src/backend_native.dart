@@ -168,6 +168,29 @@ final class BackendAudio implements ffi.Finalizable {
     WavFormat format,
   ) => nativeRenderWav(address, _addresses(sources), ops, format);
 
+  Uint8List renderEncoded(
+    List<BackendAudio> sources,
+    Uint8List ops,
+    Uint8List output,
+  ) => nativeRenderEncoded(address, _addresses(sources), ops, output);
+
+  Future<Uint8List> renderEncodedAsync(
+    List<BackendAudio> sources,
+    Uint8List ops,
+    Uint8List output,
+  ) async {
+    final addr = address;
+    final addrs = _addresses(sources);
+    try {
+      return await Isolate.run(
+        () => nativeRenderEncoded(addr, addrs, ops, output),
+      );
+    } finally {
+      _keepAlive();
+      _keepAliveAll(sources);
+    }
+  }
+
   Future<Uint8List> renderWavAsync(
     List<BackendAudio> sources,
     Uint8List ops,
@@ -406,6 +429,39 @@ Uint8List nativeRenderWav(
       outLen,
     ),
     'operation: toWav',
+  );
+  try {
+    return _copyBytes(out.value, outLen.value);
+  } finally {
+    _freeBytes(out.value, outLen.value);
+  }
+});
+
+/// Renders the handle at [address] with [ops] and encodes it as described by
+/// the JSON [output].
+Uint8List nativeRenderEncoded(
+  int address,
+  List<int> sources,
+  Uint8List ops,
+  Uint8List output,
+) => _withRenderInputs(sources, ops, (arena, handles, json) {
+  final outputPtr = arena<ffi.Uint8>(output.length);
+  outputPtr.asTypedList(output.length).setAll(0, output);
+  final out = arena<ffi.Pointer<ffi.Uint8>>();
+  final outLen = arena<ffi.Size>();
+  checkError(
+    frustbite_render_encoded(
+      _ptr(address),
+      handles,
+      sources.length,
+      json,
+      ops.length,
+      outputPtr,
+      output.length,
+      out,
+      outLen,
+    ),
+    'operation: encode',
   );
   try {
     return _copyBytes(out.value, outLen.value);

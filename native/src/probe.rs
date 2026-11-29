@@ -13,8 +13,8 @@ use symphonia::core::codecs::audio::well_known::{
 use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::well_known::{
-    FORMAT_ID_ADTS, FORMAT_ID_FLAC, FORMAT_ID_ISOMP4, FORMAT_ID_MKV, FORMAT_ID_MP3, FORMAT_ID_OGG,
-    FORMAT_ID_WAVE,
+    FORMAT_ID_ADTS, FORMAT_ID_CAF, FORMAT_ID_FLAC, FORMAT_ID_ISOMP4, FORMAT_ID_MKV, FORMAT_ID_MP3,
+    FORMAT_ID_OGG, FORMAT_ID_WAVE,
 };
 use symphonia::core::formats::{FormatId, FormatOptions, FormatReader, Track, TrackType};
 use symphonia::core::meta::MetadataOptions;
@@ -46,6 +46,8 @@ pub enum FrustbiteContainer {
     Mkv = 5,
     /// Raw AAC in ADTS frames.
     Adts = 6,
+    /// Apple Core Audio Format.
+    Caf = 7,
 }
 
 impl FrustbiteContainer {
@@ -60,6 +62,7 @@ impl FrustbiteContainer {
             4 => Self::Wav,
             5 => Self::Mkv,
             6 => Self::Adts,
+            7 => Self::Caf,
             _ => return Err(Code::InvalidParameter),
         }))
     }
@@ -74,6 +77,7 @@ impl FrustbiteContainer {
             Self::Wav => "wav",
             Self::Mkv => "mkv",
             Self::Adts => "aac",
+            Self::Caf => "caf",
         }
     }
 
@@ -86,6 +90,7 @@ impl FrustbiteContainer {
             FORMAT_ID_WAVE => Self::Wav,
             FORMAT_ID_MKV => Self::Mkv,
             FORMAT_ID_ADTS => Self::Adts,
+            FORMAT_ID_CAF => Self::Caf,
             _ => return None,
         })
     }
@@ -149,7 +154,7 @@ pub struct FrustbiteAudioInfo {
     pub bitrate: u32,
     /// Frames per channel, with encoder delay and padding trimmed as far as the container
     /// allows:
-    /// - exact: WAV, FLAC, MP3 with a LAME/Xing header, Vorbis, Ogg Opus and ALAC;
+    /// - exact: WAV, FLAC, MP3 with a LAME/Xing header, Vorbis, Ogg Opus, CAF Opus and ALAC;
     /// - includes the 1024-frame encoder priming: AAC in MP4 (m4a, from the mdhd duration
     ///   without the edit list) and ADTS; decoding yields priming plus padding, so it is not
     ///   exactly the number of playable frames;
@@ -172,6 +177,9 @@ pub(crate) struct Probed {
     pub(crate) pre_skip: u64,
     /// Frame count from the container, if it states one.
     pub(crate) known_frames: Option<u64>,
+    /// Frames after which decoded output stops (CAF Opus: the `pakt` valid frames). CAF packets
+    /// carry no end trim, so this drops the `pakt` remainder.
+    pub(crate) max_frames: Option<u64>,
     /// MP3 only: the packet trims come from a LAME tag and can be trusted. Without one,
     /// Symphonia derives them from a bitrate-based length estimate that is wrong for VBR.
     pub(crate) mp3_trims_trusted: bool,
@@ -239,6 +247,11 @@ impl FrustbiteAudio {
     /// Bytes this handle keeps in memory: the copied data for memory sources, 0 for files.
     pub fn byte_length(&self) -> usize {
         self.source.resident_bytes()
+    }
+
+    /// Size of the source data, read once at open.
+    pub(crate) fn data_size(&self) -> u64 {
+        self.data_size
     }
 
     pub(crate) fn source(&self) -> &AudioSource {
@@ -318,6 +331,11 @@ fn probe(source: &AudioSource, hint: Option<FrustbiteContainer>) -> Result<Probe
     let params = audio_params(track).ok_or(Code::UnsupportedFormat)?;
     let codec = FrustbiteCodec::from_id(params.codec).ok_or(Code::UnsupportedFormat)?;
 
+    // CAF is read for Opus only (Symphonia could also open PCM, AAC or ALAC in CAF).
+    if container == FrustbiteContainer::Caf && codec != FrustbiteCodec::Opus {
+        return Err(Code::UnsupportedFormat);
+    }
+
     // Opus in MP4 is not supported: the dOps header is mis-parsed upstream.
     if container == FrustbiteContainer::Mp4 && codec == FrustbiteCodec::Opus {
         return Err(Code::UnsupportedFormat);
@@ -340,11 +358,18 @@ fn probe(source: &AudioSource, hint: Option<FrustbiteContainer>) -> Result<Probe
         .map_err(|error| map_error(&error))?;
 
     let (sample_rate, pre_skip, known_frames, opus_channels) = if codec == FrustbiteCodec::Opus {
-        let stream = opus_stream(params)?;
+        let stream = opus_stream(params, track.delay)?;
         (
             stream.sample_rate,
             stream.pre_skip,
-            None,
+            // CAF states the exact length (`pakt` valid frames); Ogg and WebM are scanned.
+            if container == FrustbiteContainer::Caf {
+                track
+                    .num_frames
+                    .map(|frames| frames.saturating_mul(stream.frame_scale))
+            } else {
+                None
+            },
             Some(stream.channels),
         )
     } else {
@@ -396,32 +421,72 @@ fn probe(source: &AudioSource, hint: Option<FrustbiteContainer>) -> Result<Probe
         track_id: track.id,
         pre_skip,
         known_frames,
+        max_frames: if container == FrustbiteContainer::Caf {
+            known_frames
+        } else {
+            None
+        },
         mp3_trims_trusted: codec == FrustbiteCodec::Mp3 && track.delay.is_some(),
     })
 }
 
-/// What an Opus stream's OpusHead dictates. The rate is always 48 kHz, and the pre-skip and
-/// channel count come from the OpusHead, never from `Track::delay` or the container's channels
-/// (Matroska defaults a missing channel count to 1).
+/// What an Opus stream's header dictates. The rate is always 48 kHz. With an OpusHead (Ogg,
+/// WebM) the pre-skip and channel count come from it, never from `Track::delay` or the
+/// container's channels (Matroska defaults a missing channel count to 1). With Apple's cookie
+/// (CAF) the channels come from the cookie and the pre-skip from `Track::delay`, which
+/// Symphonia sets from the `pakt` priming.
 struct OpusStream {
     sample_rate: u32,
     pre_skip: u64,
     channels: u32,
+    /// Output frames per container frame: CAF counts its `pakt` priming and valid frames at
+    /// the `desc` rate, which may be below 48 kHz. 1 for an OpusHead.
+    frame_scale: u64,
 }
 
 #[cfg(feature = "opus")]
-fn opus_stream(params: &AudioCodecParameters) -> Result<OpusStream, Code> {
+fn opus_stream(params: &AudioCodecParameters, delay: Option<u32>) -> Result<OpusStream, Code> {
     let extra = params.extra_data.as_deref().ok_or(Code::DecodingError)?;
-    let head = crate::opus::OpusHead::parse(extra).map_err(|error| map_error(&error))?;
+    let (channels, pre_skip, frame_scale) = match crate::opus::AppleCookie::parse(extra) {
+        Some(cookie) => {
+            let rate = caf_opus_rate(params.sample_rate, cookie.rate)?;
+            let scale = u64::from(crate::opus::OUTPUT_RATE / rate);
+            (
+                cookie.channels,
+                u64::from(delay.unwrap_or(0)) * scale,
+                scale,
+            )
+        }
+        None => {
+            let head = crate::opus::OpusHead::parse(extra).map_err(|error| map_error(&error))?;
+            (u32::from(head.channels), head.pre_skip.into(), 1)
+        }
+    };
     Ok(OpusStream {
         sample_rate: crate::opus::OUTPUT_RATE,
-        pre_skip: u64::from(head.pre_skip),
-        channels: u32::from(head.channels),
+        pre_skip,
+        channels,
+        frame_scale,
     })
 }
 
+/// The rate a CAF Opus file counts its frames at: the `desc` rate, which the cookie repeats
+/// (a mismatch makes the file invalid). Only Opus rates are accepted; they divide 48 kHz, so
+/// scaling the counts to the decoder's rate is exact.
+#[cfg(feature = "opus")]
+fn caf_opus_rate(desc: Option<u32>, cookie: u32) -> Result<u32, Code> {
+    let rate = desc.unwrap_or(cookie);
+    if rate != cookie {
+        return Err(Code::DecodingError);
+    }
+    match rate {
+        8_000 | 12_000 | 16_000 | 24_000 | 48_000 => Ok(rate),
+        _ => Err(Code::UnsupportedFormat),
+    }
+}
+
 #[cfg(not(feature = "opus"))]
-fn opus_stream(_params: &AudioCodecParameters) -> Result<OpusStream, Code> {
+fn opus_stream(_params: &AudioCodecParameters, _delay: Option<u32>) -> Result<OpusStream, Code> {
     Err(Code::UnsupportedFormat)
 }
 
@@ -600,6 +665,11 @@ mod tests {
         );
         assert_eq!(
             FrustbiteContainer::from_hint(7),
+            Ok(Some(FrustbiteContainer::Caf))
+        );
+        assert_eq!(FrustbiteContainer::Caf.extension(), "caf");
+        assert_eq!(
+            FrustbiteContainer::from_hint(8),
             Err(Code::InvalidParameter)
         );
     }
@@ -744,10 +814,68 @@ mod tests {
             // The container claims mono, as Matroska does when the element is missing.
             .with_channels(Channels::Positioned(Position::FRONT_CENTER))
             .with_extra_data(head.into_boxed_slice());
-        let stream = opus_stream(&params).unwrap();
+        // Ogg and WebM keep the OpusHead pre-skip whatever the track states.
+        let stream = opus_stream(&params, Some(999)).unwrap();
         assert_eq!(stream.channels, 2);
         assert_eq!(stream.pre_skip, 312);
         assert_eq!(stream.sample_rate, 48_000);
+    }
+
+    #[cfg(feature = "opus")]
+    #[test]
+    fn opus_apple_cookie_takes_pre_skip_from_track_delay() {
+        use symphonia::core::audio::{Channels, Position};
+        use symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS;
+
+        let cookie: Vec<u8> = [0x800u32, 48_000, 960, (-1000i32) as u32, 2, 0, 0]
+            .iter()
+            .flat_map(|field| field.to_be_bytes())
+            .collect();
+        let mut params = AudioCodecParameters::new();
+        params
+            .for_codec(CODEC_ID_OPUS)
+            .with_channels(Channels::Positioned(Position::FRONT_LEFT))
+            .with_extra_data(cookie.into_boxed_slice());
+        let stream = opus_stream(&params, Some(312)).unwrap();
+        assert_eq!((stream.channels, stream.pre_skip), (2, 312));
+        assert_eq!((stream.sample_rate, stream.frame_scale), (48_000, 1));
+        assert_eq!(opus_stream(&params, None).unwrap().pre_skip, 0);
+        // At 16 kHz the priming counts 16 kHz frames: three output frames each.
+        let mut cookie = params.extra_data.clone().unwrap().to_vec();
+        cookie[4..8].copy_from_slice(&16_000u32.to_be_bytes());
+        params
+            .with_sample_rate(16_000)
+            .with_extra_data(cookie.into_boxed_slice());
+        let stream = opus_stream(&params, Some(104)).unwrap();
+        assert_eq!((stream.pre_skip, stream.frame_scale), (312, 3));
+        assert_eq!(stream.sample_rate, 48_000);
+    }
+
+    /// A 16-bit little-endian PCM CAF, which Symphonia could decode: frustbite reads only
+    /// Opus from CAF.
+    #[cfg(feature = "opus")]
+    #[test]
+    fn caf_non_opus_is_unsupported() {
+        fn chunk(out: &mut Vec<u8>, kind: &[u8], body: &[u8]) {
+            out.extend(kind);
+            out.extend((body.len() as u64).to_be_bytes());
+            out.extend(body);
+        }
+        let mut desc = 44_100f64.to_be_bytes().to_vec();
+        desc.extend(b"lpcm");
+        // Flags: integer, little-endian; 2 bytes and 1 frame per packet, mono, 16 bits.
+        for field in [2u32, 2, 1, 1, 16] {
+            desc.extend(field.to_be_bytes());
+        }
+        let mut data = 0u32.to_be_bytes().to_vec();
+        data.extend([0u8; 200]);
+        let mut caf = b"caff\x00\x01\x00\x00".to_vec();
+        chunk(&mut caf, b"desc", &desc);
+        chunk(&mut caf, b"data", &data);
+        assert_eq!(
+            FrustbiteAudio::open_memory(&caf, None).err(),
+            Some(Code::UnsupportedFormat)
+        );
     }
 
     #[cfg(feature = "wav")]
