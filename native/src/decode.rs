@@ -189,7 +189,7 @@ impl FrustbiteAudio {
         let mut decoder = PacketDecoder::open(self)?;
         let sample_rate = decoder.sample_rate();
         while let Some(chunk) = decoder.next_chunk()? {
-            samples.extend_from_slice(chunk);
+            append_decoded(&mut samples, chunk, MAX_DECODED_SAMPLES)?;
         }
         Ok(Decoded {
             samples,
@@ -197,6 +197,30 @@ impl FrustbiteAudio {
             channels,
         })
     }
+}
+
+/// Most samples [`FrustbiteAudio::decode`] returns. Natively it is the editing limit
+/// (`MAX_SAMPLES`, what a 16-bit WAV can hold). On wasm32, whose memory is at most 4 GiB, it
+/// is 2^28 samples (1 GiB of `f32`, about 93 minutes of 48 kHz stereo), so a decode that cannot
+/// fit fails cleanly instead of exhausting the module's memory.
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_DECODED_SAMPLES: usize = crate::edit::MAX_SAMPLES;
+#[cfg(target_arch = "wasm32")]
+const MAX_DECODED_SAMPLES: usize = 1 << 28;
+
+/// Appends `chunk` to `samples`. `InvalidParameter` when the result would pass `limit`, or when
+/// the memory cannot be allocated: a long or crafted source (Opus can pack many short packets
+/// into few bytes) is an error the caller can handle, never an aborted process or a trapped
+/// wasm module.
+fn append_decoded(samples: &mut Vec<f32>, chunk: &[f32], limit: usize) -> Result<(), Code> {
+    if samples.len().saturating_add(chunk.len()) > limit {
+        return Err(Code::InvalidParameter);
+    }
+    samples
+        .try_reserve(chunk.len())
+        .map_err(|_| Code::InvalidParameter)?;
+    samples.extend_from_slice(chunk);
+    Ok(())
 }
 
 /// Samples [`FrustbiteAudio::decode`] may reserve up front however small the source: 2^16
@@ -227,6 +251,33 @@ fn reservation(frames: Option<u64>, channels: u32, source_bytes: u64) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoding_past_the_limit_is_an_error() {
+        let mut samples = Vec::new();
+        assert_eq!(append_decoded(&mut samples, &[0.1, 0.2, 0.3], 4), Ok(()));
+        assert_eq!(append_decoded(&mut samples, &[0.4], 4), Ok(()));
+        // One sample more than the limit fails and leaves the buffer as it was.
+        assert_eq!(
+            append_decoded(&mut samples, &[0.5], 4),
+            Err(Code::InvalidParameter)
+        );
+        assert_eq!(samples, vec![0.1, 0.2, 0.3, 0.4]);
+    }
+
+    #[test]
+    fn a_real_file_decodes_within_the_limit() {
+        let audio = FrustbiteAudio::open_file(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../packages/frustbite/test/fixtures/tone.wav"
+            ),
+            None,
+        )
+        .unwrap();
+        let frames = audio.decode().unwrap().frames();
+        assert_eq!(frames as u64, audio.info().unwrap().total_frames);
+    }
 
     #[test]
     fn reservation_is_capped() {

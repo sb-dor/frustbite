@@ -47,6 +47,13 @@ so an older native library is refused. Each library grows by about 0.4 MB.
 - `decode` reserves memory up front only for as much audio as the source's
   size could hold, so a small file whose header claims a huge length cannot
   make it commit a large buffer (it matters most on the web).
+- `decode` (and every edit, which decodes first) now fails with
+  `InvalidParameterException` instead of exhausting memory when the decoded
+  audio cannot be held: past what a 16-bit WAV can carry natively, past 2^28
+  samples (about 93 minutes of 48 kHz stereo) on the web, or when the memory
+  cannot be allocated. Opus can pack many short packets into few bytes, so a
+  small file can decode to a long one; the waveform and silence detection
+  stream and are not limited.
 
 ## 0.0.5
 
