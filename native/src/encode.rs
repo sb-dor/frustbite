@@ -119,6 +119,9 @@ pub fn encode(pcm: Decoded, output: &Output) -> Result<Vec<u8>, Code> {
         Output::Flac { level, bits } => crate::flac_enc::encode_flac(&pcm, *level, *bits),
         #[cfg(not(feature = "flac"))]
         Output::Flac { .. } => Err(Code::UnsupportedFormat),
+        #[cfg(feature = "opus")]
+        Output::Opus(settings) => crate::opus_enc::encode_opus(pcm, settings),
+        #[cfg(not(feature = "opus"))]
         Output::Opus(_) => Err(Code::UnsupportedFormat),
     }
 }
@@ -203,6 +206,24 @@ mod tests {
         };
         assert_eq!(
             encode(pcm, &Output::Flac { level: 5, bits: 16 }),
+            Err(Code::UnsupportedFormat)
+        );
+    }
+
+    #[cfg(not(feature = "opus"))]
+    #[test]
+    fn opus_disabled_is_unsupported() {
+        let pcm = Decoded {
+            samples: vec![0.0],
+            sample_rate: 48_000,
+            channels: 1,
+        };
+        let settings = match parse_output(br#"{"format":"opus"}"#) {
+            Ok(Output::Opus(s)) => s,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            encode(pcm, &Output::Opus(settings)),
             Err(Code::UnsupportedFormat)
         );
     }

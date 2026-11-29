@@ -10,6 +10,8 @@ pub mod ffi;
 mod flac_enc;
 #[cfg(feature = "opus")]
 mod opus;
+#[cfg(feature = "opus")]
+mod opus_enc;
 pub mod probe;
 pub mod silence;
 mod source;

@@ -194,7 +194,7 @@ impl Decoded {
 
     /// Converts to `target` channels: one is the average; from one, duplicates; otherwise
     /// channel `i` is source channel `i % n`.
-    fn set_channels(&mut self, target: usize) {
+    pub(crate) fn set_channels(&mut self, target: usize) {
         let ch = self.channel_count();
         if target == ch || target == 0 {
             return;
@@ -227,7 +227,7 @@ impl Decoded {
         }
     }
 
-    fn resample(&mut self, rate: u32) -> Result<(), Code> {
+    pub(crate) fn resample(&mut self, rate: u32) -> Result<(), Code> {
         if rate == self.sample_rate {
             return Ok(());
         }
