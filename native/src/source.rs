@@ -60,7 +60,7 @@ impl AudioSource {
         // An Opus CAF that is cut short or has an unknown `data` size is served through a
         // consistent view (`caf_view`); everything else is passed through.
         #[cfg(feature = "opus")]
-        let source = crate::caf_view::view(source);
+        let source = crate::caf_view::view(source)?;
         Ok(MediaSourceStream::new(
             source,
             MediaSourceStreamOptions::default(),

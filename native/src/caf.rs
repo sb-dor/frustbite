@@ -1,7 +1,8 @@
 //! Opus in CAF (Apple Core Audio Format), laid out like Apple's `afconvert` output.
 //!
 //! Reading goes through Symphonia's CAF demuxer; `opus.rs` accepts the Apple magic cookie
-//! and `probe.rs` takes the pre-skip and length from the packet table.
+//! and `probe.rs` takes the pre-skip and length from the packet table. A cut-short or
+//! unknown-size file reaches the demuxer through the consistent view in `caf_view.rs`.
 
 use crate::opus_enc::{FRAME, OpusPackets, RATE};
 
@@ -398,7 +399,10 @@ mod tests {
             .unwrap();
         let frames = decoded.frames();
         assert!(frames > 48_000 && frames < 144_000, "{frames}");
-        assert_eq!((frames + 312) % 960, 0, "whole packets only: {frames}");
+        assert!(
+            (frames + 312).is_multiple_of(960),
+            "whole packets only: {frames}"
+        );
         assert!(decoded.samples.iter().all(|s| s.is_finite()));
         assert!(rms(&decoded.samples) > 0.1);
         // The reported length agrees with what decodes.
@@ -457,6 +461,151 @@ mod tests {
         );
     }
 
+    /// `bytes` (a `write_caf` file) with its `pakt` replaced by one listing `sizes` and
+    /// claiming `valid` frames, and the `data` size set to `data_size`.
+    fn with_pakt(bytes: &[u8], sizes: &[u8], valid: u64, data_size: i64) -> Vec<u8> {
+        let mut out = bytes[..8].to_vec();
+        for (kind, body) in chunks(bytes) {
+            let body = match kind {
+                b"pakt" => {
+                    let mut pakt = (sizes.len() as u64).to_be_bytes().to_vec();
+                    pakt.extend_from_slice(&valid.to_be_bytes());
+                    pakt.extend_from_slice(&body[16..24]);
+                    pakt.extend_from_slice(sizes);
+                    pakt
+                }
+                _ => body.to_vec(),
+            };
+            out.extend_from_slice(kind);
+            let size = if kind == b"data" {
+                data_size
+            } else {
+                body.len() as i64
+            };
+            out.extend_from_slice(&size.to_be_bytes());
+            out.extend_from_slice(&body);
+        }
+        out
+    }
+
+    #[test]
+    fn caf_empty_packets_end_the_packet_list() {
+        // An Opus packet is never empty. Listing many empty packets after the real ones must
+        // not decode to concealment for each (a tiny file could otherwise grow to gigabytes).
+        let bytes = caf_at_rate(48_000.0, 48_000);
+        let real: Vec<u8> = packet_sizes(&bytes)
+            .iter()
+            .map(|&size| size as u8)
+            .collect();
+        let mut sizes = real.clone();
+        sizes.extend(std::iter::repeat_n(0u8, 100_000));
+        let data_size = (bytes.len() - payload_start(&bytes) + 4) as i64;
+        for size in [data_size, -1] {
+            let file = with_pakt(&bytes, &sizes, 96_000_000, size);
+            let audio = FrustbiteAudio::open_memory(&file, None).unwrap();
+            assert_eq!(audio.info().unwrap().total_frames, 2 * 960 - 312, "{size}");
+            let decoded = audio.decode().unwrap();
+            assert_eq!(decoded.frames(), 2 * 960 - 312, "{size}");
+            assert!(decoded.samples.capacity() <= 1 << 16);
+        }
+        // Only empty packets: nothing to decode.
+        let file = with_pakt(&bytes, &[0u8; 1000], 960_000, data_size);
+        assert_eq!(open_and_decode(&file), Ok(0));
+    }
+
+    #[test]
+    fn caf_unknown_size_with_a_short_packet_list_decodes_the_listed_packets() {
+        // `data` holds two packets but the `pakt` lists one: the unlisted audio is dropped.
+        let bytes = caf_at_rate(48_000.0, 48_000);
+        let first = packet_sizes(&bytes)[0] as u8;
+        let file = with_pakt(&bytes, &[first], 960, -1);
+        let audio = FrustbiteAudio::open_memory(&file, None).unwrap();
+        assert_eq!(
+            audio.info().unwrap().total_frames,
+            kept_frames(1, 960) as u64
+        );
+        assert_eq!(audio.decode().unwrap().frames(), kept_frames(1, 960));
+    }
+
+    #[test]
+    fn caf_cut_just_before_data_is_empty() {
+        let bytes = caf_at_rate(48_000.0, 48_000);
+        let cut = &bytes[..payload_start(&bytes) - 16];
+        let audio = FrustbiteAudio::open_memory(cut, None).unwrap();
+        assert_eq!(audio.info().unwrap().total_frames, 0);
+        assert_eq!(audio.decode().unwrap().frames(), 0);
+    }
+
+    #[test]
+    fn caf_impossible_opus_description_is_a_decoding_error() {
+        // `desc` frames per packet at byte 40 (header 8 + chunk header 12 + 20).
+        let bytes = std::fs::read(format!("{FIXTURES}tone_apple_16k.caf")).unwrap();
+        assert_eq!(u32_at(&bytes, 40), 320);
+        for frames in [0u32, 5761, u32::MAX] {
+            let mut file = bytes.clone();
+            file[40..44].copy_from_slice(&frames.to_be_bytes());
+            assert_eq!(
+                FrustbiteAudio::open_memory(&file, None).err(),
+                Some(Code::DecodingError),
+                "{frames}"
+            );
+        }
+        // Constant bytes per packet (byte 36) is not Opus either.
+        let mut file = bytes.clone();
+        file[36..40].copy_from_slice(&100u32.to_be_bytes());
+        assert_eq!(
+            FrustbiteAudio::open_memory(&file, None).err(),
+            Some(Code::DecodingError)
+        );
+    }
+
+    /// Cuts `bytes` at 30, 50, 70 and 90 % and checks each decodes whole packets, as long as
+    /// `info` says, with real audio.
+    fn check_cuts(name: &str, bytes: &[u8]) {
+        for percent in [30, 50, 70, 90] {
+            let cut = &bytes[..bytes.len() * percent / 100];
+            let audio = FrustbiteAudio::open_memory(cut, None).unwrap();
+            let total = audio.info().unwrap().total_frames as usize;
+            let decoded = audio.decode().unwrap();
+            assert_eq!(decoded.frames(), total, "{name} {percent} %");
+            assert!(
+                total > 0 && (total + 312).is_multiple_of(960),
+                "{name} {percent} %: {total}"
+            );
+            assert!(rms(&decoded.samples) > 0.1, "{name} {percent} %");
+        }
+    }
+
+    #[test]
+    fn caf_cut_apple_fixtures_decode_their_first_part() {
+        // Apple's files carry `info` and `free` chunks the view drops; the 16 kHz one also needs
+        // the 48 kHz scaling of its packet table (320 frames per packet, 104 priming).
+        for name in ["tone_apple.caf", "tone_apple_16k.caf"] {
+            let bytes = std::fs::read(format!("{FIXTURES}{name}")).unwrap();
+            // Every cut below falls inside `data`.
+            assert!(payload_start(&bytes) < bytes.len() * 30 / 100, "{name}");
+            check_cuts(name, &bytes);
+        }
+    }
+
+    #[test]
+    fn caf_cut_file_source_matches_memory() {
+        let bytes = caf_at_rate(48_000.0, 48_000);
+        let cut = &bytes[..payload_start(&bytes) + packet_sizes(&bytes)[0] + 3];
+        let path = std::env::temp_dir().join(format!("frustbite-cut-{}.caf", std::process::id()));
+        std::fs::write(&path, cut).unwrap();
+        let from_file = FrustbiteAudio::open_file(path.to_str().unwrap(), None)
+            .and_then(|audio| Ok((audio.info()?.total_frames, audio.decode()?.samples)));
+        std::fs::remove_file(&path).unwrap();
+        let memory = FrustbiteAudio::open_memory(cut, None).unwrap();
+        let expected = (
+            memory.info().unwrap().total_frames,
+            memory.decode().unwrap().samples,
+        );
+        assert_eq!(from_file.unwrap(), expected);
+        assert_eq!(expected.0, kept_frames(1, 960) as u64);
+    }
+
     #[test]
     fn caf_consistent_files_are_served_unchanged() {
         // Apple's, iOS's and frustbite's own files need no repair: the view passes them through.
@@ -465,6 +614,7 @@ mod tests {
             let bytes = std::fs::read(format!("{FIXTURES}{name}")).unwrap();
             let mut out = Vec::new();
             crate::caf_view::view(Box::new(std::io::Cursor::new(bytes.clone())))
+                .unwrap()
                 .read_to_end(&mut out)
                 .unwrap();
             assert_eq!(out, bytes, "{name}");
@@ -472,6 +622,7 @@ mod tests {
         let ours = caf_at_rate(48_000.0, 48_000);
         let mut out = Vec::new();
         crate::caf_view::view(Box::new(std::io::Cursor::new(ours.clone())))
+            .unwrap()
             .read_to_end(&mut out)
             .unwrap();
         assert_eq!(out, ours);

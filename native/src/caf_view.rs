@@ -14,26 +14,45 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 use symphonia::core::io::MediaSource;
 
+use crate::error::FrustbiteErrorCode as Code;
+
 /// Largest `desc`, `kuki` or `chan` body accepted; real ones are 32, 28 and 12 bytes.
 const MAX_SMALL_CHUNK: i64 = 4096;
 
+/// Most frames an Opus packet holds: 120 ms at 48 kHz.
+const MAX_FRAMES_PER_PACKET: u64 = 5760;
+
 /// Returns `source` itself, or a repaired view of it when it is an Opus CAF that needs one.
-/// Any read error while scanning leaves the source as it is: the demuxer reports it.
-pub(crate) fn view(mut source: Box<dyn MediaSource>) -> Box<dyn MediaSource> {
+/// An Opus CAF whose description no Opus stream can have (constant packet bytes, or 0 or more
+/// than 5760 frames per packet) is a `DecodingError`: decoding it would misread the packets.
+/// A read error while scanning leaves the source as it is, for the demuxer to report.
+pub(crate) fn view(mut source: Box<dyn MediaSource>) -> Result<Box<dyn MediaSource>, Code> {
     let plan = plan(&mut source);
     if source.seek(SeekFrom::Start(0)).is_err() {
-        return source;
+        return Ok(source);
     }
     match plan {
-        Ok(Some(plan)) => Box::new(CafView {
+        Ok(Outcome::Repair(plan)) => Ok(Box::new(CafView {
             header: plan.header,
             inner: source,
             data_offset: plan.data_offset,
             data_len: plan.data_len,
             pos: 0,
-        }),
-        _ => source,
+        })),
+        Ok(Outcome::Invalid) => Err(Code::DecodingError),
+        Ok(Outcome::Pass) | Err(_) => Ok(source),
     }
+}
+
+/// What to do with a source.
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    /// Not an Opus CAF, or one Symphonia reads as it is.
+    Pass,
+    /// An Opus CAF that cannot be right.
+    Invalid,
+    /// An Opus CAF served through a repaired view.
+    Repair(Plan),
 }
 
 /// What a repaired view serves: `header`, then `data_len` bytes of the source from
@@ -53,7 +72,10 @@ struct Scan {
     chan: Option<Vec<u8>>,
     valid_frames: i64,
     priming: i32,
-    sizes: Vec<u64>,
+    /// The `pakt` body, whose varints are copied for the kept packets.
+    pakt: Vec<u8>,
+    /// Each packet's size, and the `pakt` body offset where its varint ends.
+    packets: Vec<(u64, usize)>,
     /// Declared `data` size without the edit count; `None` for -1 (unknown).
     data_size: Option<u64>,
     edit_count: [u8; 4],
@@ -61,19 +83,24 @@ struct Scan {
     payload: u64,
 }
 
-fn plan<R: Read + Seek>(source: &mut R) -> io::Result<Option<Plan>> {
+fn plan<R: Read + Seek>(source: &mut R) -> io::Result<Outcome> {
     let file_len = source.seek(SeekFrom::End(0))?;
     source.seek(SeekFrom::Start(0))?;
-    let Some(scan) = scan(source, file_len)? else {
-        return Ok(None);
+    let scan = match scan(source, file_len)? {
+        Scanned::Opus(scan) => scan,
+        Scanned::Other => return Ok(Outcome::Pass),
+        Scanned::Invalid => return Ok(Outcome::Invalid),
     };
     let available = file_len.saturating_sub(scan.payload);
     let limit = scan.data_size.map_or(available, |size| size.min(available));
+    // Keep the packets that are wholly there. An Opus packet is never empty (RFC 6716, 3.4):
+    // a zero size ends the list, or a tiny file could decode to concealment for millions of
+    // listed empty packets.
     let mut kept = 0usize;
     let mut kept_bytes = 0u64;
-    for &size in &scan.sizes {
+    for &(size, _) in &scan.packets {
         match kept_bytes.checked_add(size) {
-            Some(total) if total <= limit => {
+            Some(total) if size > 0 && total <= limit => {
                 kept += 1;
                 kept_bytes = total;
             }
@@ -81,16 +108,18 @@ fn plan<R: Read + Seek>(source: &mut R) -> io::Result<Option<Plan>> {
         }
     }
     let priming = i64::from(scan.priming.max(0));
-    let capacity = i64::try_from(kept as u64 * scan.frames_per_packet)
+    let capacity = (kept as u64)
+        .checked_mul(scan.frames_per_packet)
+        .and_then(|frames| i64::try_from(frames).ok())
         .unwrap_or(i64::MAX)
         .saturating_sub(priming)
         .max(0);
     let valid = scan.valid_frames.min(capacity);
     let consistent = scan.data_size.is_some_and(|size| size <= available)
-        && kept == scan.sizes.len()
+        && kept == scan.packets.len()
         && valid == scan.valid_frames;
     if consistent {
-        return Ok(None);
+        return Ok(Outcome::Pass);
     }
 
     let mut header = b"caff".to_vec();
@@ -109,81 +138,99 @@ fn plan<R: Read + Seek>(source: &mut R) -> io::Result<Option<Plan>> {
     pakt.extend_from_slice(&valid.to_be_bytes());
     pakt.extend_from_slice(&scan.priming.to_be_bytes());
     pakt.extend_from_slice(&i32::try_from(remainder).unwrap_or(i32::MAX).to_be_bytes());
-    for &size in &scan.sizes[..kept] {
-        push_varint(&mut pakt, size);
-    }
+    // The kept packets' varints are a prefix of the original ones.
+    let varints_end = kept.checked_sub(1).map_or(24, |last| scan.packets[last].1);
+    pakt.extend_from_slice(&scan.pakt[24..varints_end]);
     push_chunk(&mut header, b"pakt", &pakt);
     header.extend_from_slice(b"data");
-    header.extend_from_slice(&(kept_bytes as i64 + 4).to_be_bytes());
+    let data_size = i64::try_from(kept_bytes)
+        .unwrap_or(i64::MAX)
+        .saturating_add(4);
+    header.extend_from_slice(&data_size.to_be_bytes());
     header.extend_from_slice(&scan.edit_count);
-    Ok(Some(Plan {
+    Ok(Outcome::Repair(Plan {
         header,
         data_offset: scan.payload,
         data_len: kept_bytes,
     }))
 }
 
-/// Reads the chunks up to `data`. `None` unless it is an Opus CAF whose `pakt` comes before a
-/// `data` chunk.
-fn scan<R: Read + Seek>(source: &mut R, file_len: u64) -> io::Result<Option<Scan>> {
+/// What [`scan`] found.
+enum Scanned {
+    /// Not an Opus CAF, or one laid out in a way the view does not handle (no `pakt` before
+    /// `data`): passed through.
+    Other,
+    /// An Opus `desc` no Opus stream can have.
+    Invalid,
+    Opus(Scan),
+}
+
+/// Reads the chunks up to `data` (or to the end of a file cut just before it).
+fn scan<R: Read + Seek>(source: &mut R, file_len: u64) -> io::Result<Scanned> {
+    use Scanned::{Invalid, Other};
     let mut magic = [0u8; 8];
     if source.read_exact(&mut magic).is_err() || &magic[..4] != b"caff" {
-        return Ok(None);
+        return Ok(Other);
     }
     let mut desc: Option<Vec<u8>> = None;
     let mut kuki = None;
     let mut chan = None;
-    let mut pakt: Option<(i64, i32, Vec<u64>)> = None;
+    let mut pakt: Option<(Vec<u8>, ParsedPakt)> = None;
     loop {
+        let start = source.stream_position()?;
         let mut head = [0u8; 12];
         if source.read_exact(&mut head).is_err() {
-            return Ok(None);
+            // Cut exactly before `data` (or a chunk after the `pakt`): no audio is there.
+            return Ok(match (desc, pakt) {
+                (Some(desc), Some((body, parsed))) if start == file_len => Scanned::Opus(
+                    opus_scan(desc, kuki, chan, body, parsed, Some(0), [0; 4], file_len),
+                ),
+                _ => Other,
+            });
         }
         let kind: [u8; 4] = head[..4].try_into().expect("4 bytes");
         let size = i64::from_be_bytes(head[4..].try_into().expect("8 bytes"));
         let pos = source.stream_position()?;
         match &kind {
             b"data" => {
-                let (Some(desc), Some((valid_frames, priming, sizes))) = (desc, pakt) else {
-                    return Ok(None);
+                let (Some(desc), Some((body, parsed))) = (desc, pakt) else {
+                    return Ok(Other);
                 };
                 let mut edit_count = [0u8; 4];
                 if size != -1 && size < 4 || source.read_exact(&mut edit_count).is_err() {
-                    return Ok(None);
+                    return Ok(Other);
                 }
-                let frames_per_packet = u64::from(u32::from_be_bytes(
-                    <[u8; 4]>::try_from(&desc[20..24]).expect("4 bytes"),
-                ));
-                return Ok(Some(Scan {
+                let data_size = (size != -1).then(|| size as u64 - 4);
+                return Ok(Scanned::Opus(opus_scan(
                     desc,
-                    frames_per_packet,
                     kuki,
                     chan,
-                    valid_frames,
-                    priming,
-                    sizes,
-                    data_size: (size != -1).then(|| size as u64 - 4),
+                    body,
+                    parsed,
+                    data_size,
                     edit_count,
-                    payload: pos + 4,
-                }));
+                    pos + 4,
+                )));
             }
             b"desc" | b"kuki" | b"chan" => {
                 if !(0..=MAX_SMALL_CHUNK).contains(&size) {
-                    return Ok(None);
+                    return Ok(Other);
                 }
                 let mut body = vec![0u8; size as usize];
                 if source.read_exact(&mut body).is_err() {
-                    return Ok(None);
+                    return Ok(Other);
                 }
                 match &kind {
                     b"desc" => {
-                        // An Opus description: variable bytes, constant frames per packet.
-                        let opus = body.len() == 32
-                            && &body[8..12] == b"opus"
-                            && body[16..20] == [0; 4]
-                            && body[20..24] != [0; 4];
-                        if !opus || desc.is_some() {
-                            return Ok(None);
+                        if body.len() != 32 || &body[8..12] != b"opus" || desc.is_some() {
+                            return Ok(Other);
+                        }
+                        // Opus in CAF: variable bytes and a constant 1..=5760 frames per packet.
+                        let word =
+                            |at: usize| u32::from_be_bytes(body[at..at + 4].try_into().expect("4"));
+                        let frames = u64::from(word(20));
+                        if word(16) != 0 || frames == 0 || frames > MAX_FRAMES_PER_PACKET {
+                            return Ok(Invalid);
                         }
                         desc = Some(body);
                     }
@@ -193,20 +240,20 @@ fn scan<R: Read + Seek>(source: &mut R, file_len: u64) -> io::Result<Option<Scan
             }
             b"pakt" => {
                 if pakt.is_some() || size < 24 || size as u64 > file_len.saturating_sub(pos) {
-                    return Ok(None);
+                    return Ok(Other);
                 }
                 let mut body = vec![0u8; size as usize];
                 if source.read_exact(&mut body).is_err() {
-                    return Ok(None);
+                    return Ok(Other);
                 }
-                pakt = parse_pakt(&body);
-                if pakt.is_none() {
-                    return Ok(None);
-                }
+                let Some(parsed) = parse_pakt(&body) else {
+                    return Ok(Other);
+                };
+                pakt = Some((body, parsed));
             }
             _ => {
                 if size < 0 || size as u64 > file_len.saturating_sub(pos) {
-                    return Ok(None);
+                    return Ok(Other);
                 }
                 source.seek(SeekFrom::Current(size))?;
             }
@@ -214,8 +261,40 @@ fn scan<R: Read + Seek>(source: &mut R, file_len: u64) -> io::Result<Option<Scan
     }
 }
 
-/// `(valid frames, priming, packet sizes)` from a `pakt` body; `None` when it is malformed.
-fn parse_pakt(body: &[u8]) -> Option<(i64, i32, Vec<u64>)> {
+/// `(valid frames, priming, (size, varint end) per packet)` of a `pakt` body.
+type ParsedPakt = (i64, i32, Vec<(u64, usize)>);
+
+#[allow(clippy::too_many_arguments)]
+fn opus_scan(
+    desc: Vec<u8>,
+    kuki: Option<Vec<u8>>,
+    chan: Option<Vec<u8>>,
+    pakt: Vec<u8>,
+    (valid_frames, priming, packets): ParsedPakt,
+    data_size: Option<u64>,
+    edit_count: [u8; 4],
+    payload: u64,
+) -> Scan {
+    let frames_per_packet = u64::from(u32::from_be_bytes(
+        desc[20..24].try_into().expect("4 bytes"),
+    ));
+    Scan {
+        desc,
+        frames_per_packet,
+        kuki,
+        chan,
+        valid_frames,
+        priming,
+        pakt,
+        packets,
+        data_size,
+        edit_count,
+        payload,
+    }
+}
+
+/// The `pakt` body fields; `None` when it is malformed.
+fn parse_pakt(body: &[u8]) -> Option<ParsedPakt> {
     let packets = i64::from_be_bytes(body[0..8].try_into().ok()?);
     let valid_frames = i64::from_be_bytes(body[8..16].try_into().ok()?);
     let priming = i32::from_be_bytes(body[16..20].try_into().ok()?);
@@ -236,7 +315,7 @@ fn parse_pakt(body: &[u8]) -> Option<(i64, i32, Vec<u64>)> {
                 break;
             }
         }
-        sizes.push(value);
+        sizes.push((value, at));
     }
     Some((valid_frames, priming, sizes))
 }
@@ -245,17 +324,6 @@ fn push_chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
     out.extend_from_slice(kind);
     out.extend_from_slice(&(body.len() as i64).to_be_bytes());
     out.extend_from_slice(body);
-}
-
-/// BER varint: 7-bit groups, most significant first, high bit on all but the last byte.
-fn push_varint(out: &mut Vec<u8>, value: u64) {
-    let mut groups = vec![(value & 0x7F) as u8];
-    let mut rest = value >> 7;
-    while rest > 0 {
-        groups.push(0x80 | (rest & 0x7F) as u8);
-        rest >>= 7;
-    }
-    out.extend(groups.iter().rev());
 }
 
 /// `header`, then `data_len` bytes of `inner` from `data_offset`.
@@ -326,13 +394,14 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
-    fn plan_of(bytes: &[u8]) -> Option<Plan> {
+    fn plan_of(bytes: &[u8]) -> Outcome {
         plan(&mut Cursor::new(bytes)).unwrap()
     }
 
     fn served(bytes: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         view(Box::new(Cursor::new(bytes.to_vec())))
+            .unwrap()
             .read_to_end(&mut out)
             .unwrap();
         out
@@ -340,20 +409,39 @@ mod tests {
 
     #[test]
     fn varints_round_trip() {
-        for value in [0u64, 1, 127, 128, 300, 16_383, 16_384, u64::from(u32::MAX)] {
-            let mut bytes = Vec::new();
-            push_varint(&mut bytes, value);
+        // BER varints: 7-bit groups, most significant first, high bit on all but the last.
+        for (bytes, value) in [
+            (&[0x00][..], 0u64),
+            (&[0x7F], 127),
+            (&[0x81, 0x00], 128),
+            (&[0x82, 0x2C], 300),
+            (&[0xFF, 0x7F], 16_383),
+            (&[0x81, 0x80, 0x00], 16_384),
+            (&[0x8F, 0xFF, 0xFF, 0xFF, 0x7F], u64::from(u32::MAX)),
+        ] {
             let mut body = vec![0u8; 24];
             body[7] = 1;
-            body.extend_from_slice(&bytes);
-            assert_eq!(parse_pakt(&body).unwrap().2, vec![value], "{value}");
+            body.extend_from_slice(bytes);
+            let end = body.len();
+            assert_eq!(parse_pakt(&body).unwrap().2, vec![(value, end)], "{value}");
         }
     }
 
     #[test]
     fn non_caf_and_non_opus_pass_through() {
-        assert_eq!(plan_of(b""), None);
-        assert_eq!(plan_of(b"RIFF\0\0\0\0WAVE"), None);
+        assert_eq!(plan_of(b""), Outcome::Pass);
+        assert_eq!(plan_of(b"RIFF\0\0\0\0WAVE"), Outcome::Pass);
+        // A PCM CAF: `desc` format `lpcm`, then `data`.
+        let mut lpcm = b"caff\0\x01\0\0desc".to_vec();
+        lpcm.extend_from_slice(&32i64.to_be_bytes());
+        lpcm.extend_from_slice(&48_000f64.to_be_bytes());
+        lpcm.extend_from_slice(b"lpcm");
+        lpcm.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 16]);
+        lpcm.extend_from_slice(b"data");
+        lpcm.extend_from_slice(&8i64.to_be_bytes());
+        lpcm.extend_from_slice(&[0, 0, 0, 0, 1, 2, 3, 4]);
+        assert_eq!(plan_of(&lpcm), Outcome::Pass);
+        assert_eq!(served(&lpcm), lpcm);
         let wav = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../packages/frustbite/test/fixtures/tone.wav"
