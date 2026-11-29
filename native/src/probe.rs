@@ -249,6 +249,11 @@ impl FrustbiteAudio {
         self.source.resident_bytes()
     }
 
+    /// Size of the source data, read once at open.
+    pub(crate) fn data_size(&self) -> u64 {
+        self.data_size
+    }
+
     pub(crate) fn source(&self) -> &AudioSource {
         &self.source
     }

@@ -110,7 +110,7 @@ void main() {
           .mix(tone, gainDb: -12, offset: const Duration(seconds: 1))
           .render(),
     );
-    expect(out.info.totalFrames, closeTo(44100 + 132300, 1));
+    expect(out.info.totalFrames, 44100 + 132300);
   });
 
   test('trimSilence and detectSilence find the quiet parts', () {

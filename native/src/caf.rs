@@ -335,11 +335,16 @@ mod tests {
     #[test]
     fn caf_truncated_files_never_panic() {
         let bytes = caf_at_rate(48_000.0, 48_000);
-        // Every cut: inside the header chunks, inside `pakt`, inside `data`.
+        // Every cut: inside the header chunks, inside `pakt`, inside `data`. A cut file is an
+        // error, or opens with no audio when the cut falls exactly before `data`; it is never
+        // decoded in part, because the CAF demuxer needs the whole `data` chunk.
         for len in 0..bytes.len() {
             match open_and_decode(&bytes[..len]) {
-                Ok(frames) => assert!(frames <= 960, "{len}: {frames} frames"),
-                Err(code) => assert_ne!(code, Code::Unknown, "{len}: unexpected Unknown"),
+                Ok(frames) => assert_eq!(frames, 0, "{len}"),
+                Err(code) => assert!(
+                    matches!(code, Code::UnsupportedFormat | Code::DecodingError),
+                    "{len}: {code:?}"
+                ),
             }
         }
     }
@@ -352,10 +357,8 @@ mod tests {
         assert!(bytes[PAKT_SIZES] < 0x80 && bytes[PAKT_SIZES + 1] < 0x80);
         bytes[PAKT_SIZES] = 0x7F;
         bytes[PAKT_SIZES + 1] = 0x7F;
-        match open_and_decode(&bytes) {
-            Ok(frames) => assert!(frames <= 960, "{frames} frames"),
-            Err(code) => assert_ne!(code, Code::Unknown),
-        }
+        // The short reads are decoded as far as they go; the length stays the header's.
+        assert_eq!(open_and_decode(&bytes), Ok(960));
     }
 
     #[test]
@@ -365,10 +368,16 @@ mod tests {
         let mut bytes = caf_at_rate(48_000.0, 48_000);
         bytes[PAKT_VALID_FRAMES..PAKT_VALID_FRAMES + 8]
             .copy_from_slice(&(u64::MAX / 4).to_be_bytes());
-        match open_and_decode(&bytes) {
-            Ok(frames) => assert!(frames <= 2 * 960, "{frames} frames"),
-            Err(code) => assert_ne!(code, Code::Unknown),
-        }
+        let audio = FrustbiteAudio::open_memory(&bytes, None).unwrap();
+        let decoded = audio.decode().unwrap();
+        // Two packets of 960 frames, less the 312-frame pre-skip.
+        assert_eq!(decoded.frames(), 2 * 960 - 312);
+        // The up-front reservation is bounded by the 300-byte source, not the claim.
+        assert!(
+            decoded.samples.capacity() <= 1 << 16,
+            "{}",
+            decoded.samples.capacity()
+        );
     }
 
     #[test]
@@ -383,7 +392,11 @@ mod tests {
         assert_eq!((info.sample_rate, info.channels), (48_000, 1));
         // `afinfo ios_recorder.caf`: 100 packets, 96000 valid frames, no priming.
         assert_eq!(info.total_frames, 96_000);
-        assert_eq!(audio.decode().unwrap().frames(), 96_000);
+        let decoded = audio.decode().unwrap();
+        assert_eq!(decoded.frames(), 96_000);
+        // The simulator's input is silent.
+        assert!(decoded.samples.iter().all(|s| s.is_finite()));
+        assert!(rms(&decoded.samples) < 0.01);
     }
 
     fn rms(samples: &[f32]) -> f64 {

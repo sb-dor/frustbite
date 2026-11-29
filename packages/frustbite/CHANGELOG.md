@@ -36,11 +36,12 @@ so an older native library is refused. Each library grows by about 0.4 MB.
   could give one frame too many, for example 48 001 frames for 1 s at
   44.1 kHz resampled to 48 kHz. The result is now exactly
   `round(frames * newRate / oldRate)` frames.
-- Reading CAF is tested against a file recorded by `AVAudioRecorder` on iOS
-  (no `chan` chunk, no priming) and against truncated and malformed files.
+- CAF files recorded by `AVAudioRecorder` on iOS (no `chan` chunk, no
+  priming) open and decode. A truncated CAF does not decode in part: it is an
+  error.
 - `decode` reserves memory up front only for as much audio as the source's
-  size could hold, so a file whose header claims a huge length cannot make it
-  commit a large buffer (it matters most on the web).
+  size could hold, so a small file whose header claims a huge length cannot
+  make it commit a large buffer (it matters most on the web).
 
 ## 0.0.5
 

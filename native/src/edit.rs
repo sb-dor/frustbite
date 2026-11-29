@@ -577,6 +577,7 @@ mod tests {
             (44_100, 48_000, 100, 1, 109), // 108.84 rounds up
             (48_000, 44_100, 100, 1, 92),  // 91.875 rounds up
             (44_100, 16_000, 44_100, 1, 16_000),
+            (44_100, 16_000, 100, 1, 36), // 36.28; rubato gives 37
         ] {
             let mut p = flat(0.25, frames, from, channels);
             p.resample(to).unwrap();
@@ -646,7 +647,7 @@ mod tests {
         assert_eq!(&a.samples[8..], &[0.5; 6]);
         let mut a = flat(0.0, 100, 8000, 1);
         a.append(flat(0.0, 160, 16_000, 1), 0).unwrap();
-        assert!(a.frames().abs_diff(180) <= 1, "{}", a.frames());
+        assert_eq!(a.frames(), 180);
     }
 
     #[test]
@@ -701,7 +702,7 @@ mod tests {
             c.resample(16_000).unwrap();
             c.frames()
         };
-        assert!(out.frames().abs_diff(16_000 + 2 * click_frames) <= 1);
+        assert_eq!(out.frames(), 16_000 + 2 * click_frames);
         let peak = out.samples.iter().fold(0.0f32, |m, x| m.max(x.abs()));
         assert!((peak - db_to_amplitude(-3.0)).abs() < 1e-5, "{peak}");
     }

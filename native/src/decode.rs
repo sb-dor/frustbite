@@ -184,7 +184,7 @@ impl FrustbiteAudio {
         let mut samples = Vec::new();
         // A lying header must not abort the process or commit memory for audio that is not
         // there: best-effort and capped; longer audio simply grows the buffer as it decodes.
-        let reserve = reservation(probed.known_frames, channels, self.source().data_size());
+        let reserve = reservation(probed.known_frames, channels, self.data_size());
         let _ = samples.try_reserve_exact(reserve);
         let mut decoder = PacketDecoder::open(self)?;
         let sample_rate = decoder.sample_rate();
@@ -199,13 +199,14 @@ impl FrustbiteAudio {
     }
 }
 
-/// Samples [`FrustbiteAudio::decode`] may reserve up front whatever the source size: 2^24
-/// (64 MB of `f32`, about 3 minutes of 48 kHz stereo).
-const MIN_RESERVATION_CAP: usize = 1 << 24;
+/// Samples [`FrustbiteAudio::decode`] may reserve up front however small the source: 2^16
+/// (256 KB of `f32`), so a tiny file with a lying header cannot grow (wasm) memory much.
+const MIN_RESERVATION_CAP: usize = 1 << 16;
 
 /// Samples per source byte the reservation allows: stereo Opus at its lowest bitrate (6 kbps)
-/// decodes to 128 samples per byte at 48 kHz, and the other codecs to fewer. A stream that
-/// packs more (silence coded with DTX) only reserves less and grows the buffer as it decodes.
+/// decodes to 128 samples per byte at 48 kHz, and ordinary audio in every supported codec to
+/// fewer. Near-silent streams can pack more (Opus DTX, FLAC constant subframes); they only
+/// reserve less than their length and grow the buffer as they decode.
 const MAX_SAMPLES_PER_BYTE: u64 = 128;
 
 /// Samples to reserve for `frames` frames of `channels` channels a header claims, for a source
