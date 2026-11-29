@@ -104,6 +104,8 @@ if [[ "$(uname)" == Darwin ]]; then
 else
   echo "skipping tone_apple.caf and tone_apple_16k.caf: afconvert needs macOS" >&2
 fi
+# ios_recorder.caf is not generated here: it was recorded with AVAudioRecorder on the iOS
+# simulator (see test/fixtures/README.md) and is kept as recorded.
 
 # Opus in WebM, written to a pipe so the muxer cannot seek back and fill in
 # the Duration element (like MediaRecorder output).

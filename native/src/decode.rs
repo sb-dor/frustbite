@@ -182,12 +182,10 @@ impl FrustbiteAudio {
         let probed = self.probed();
         let channels = probed.channels;
         let mut samples = Vec::new();
-        if let Some(frames) = probed.known_frames
-            && let Ok(count) = usize::try_from(frames.saturating_mul(u64::from(channels)))
-        {
-            // A lying header must not abort the process: best-effort reservation only.
-            let _ = samples.try_reserve_exact(count);
-        }
+        // A lying header must not abort the process or commit memory for audio that is not
+        // there: best-effort and capped; longer audio simply grows the buffer as it decodes.
+        let reserve = reservation(probed.known_frames, channels, self.source().data_size());
+        let _ = samples.try_reserve_exact(reserve);
         let mut decoder = PacketDecoder::open(self)?;
         let sample_rate = decoder.sample_rate();
         while let Some(chunk) = decoder.next_chunk()? {
@@ -201,9 +199,55 @@ impl FrustbiteAudio {
     }
 }
 
+/// Samples [`FrustbiteAudio::decode`] may reserve up front whatever the source size: 2^24
+/// (64 MB of `f32`, about 3 minutes of 48 kHz stereo).
+const MIN_RESERVATION_CAP: usize = 1 << 24;
+
+/// Samples per source byte the reservation allows: stereo Opus at its lowest bitrate (6 kbps)
+/// decodes to 128 samples per byte at 48 kHz, and the other codecs to fewer. A stream that
+/// packs more (silence coded with DTX) only reserves less and grows the buffer as it decodes.
+const MAX_SAMPLES_PER_BYTE: u64 = 128;
+
+/// Samples to reserve for `frames` frames of `channels` channels a header claims, for a source
+/// of `source_bytes` bytes: never more than the source could decode to
+/// (`source_bytes * MAX_SAMPLES_PER_BYTE`), or [`MIN_RESERVATION_CAP`] for small sources, so a
+/// lying header in a small file cannot commit a large buffer, while a real long file still
+/// gets its exact reservation.
+fn reservation(frames: Option<u64>, channels: u32, source_bytes: u64) -> usize {
+    frames.map_or(0, |frames| {
+        let cap = source_bytes
+            .saturating_mul(MAX_SAMPLES_PER_BYTE)
+            .max(MIN_RESERVATION_CAP as u64);
+        let samples = frames.saturating_mul(u64::from(channels)).min(cap);
+        usize::try_from(samples).unwrap_or(usize::MAX)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reservation_is_capped() {
+        const MB: u64 = 1 << 20;
+        assert_eq!(reservation(None, 2, MB), 0);
+        assert_eq!(reservation(Some(48_000), 2, MB), 96_000);
+        // A small file with a lying header reserves at most the minimum cap.
+        assert_eq!(reservation(Some(u64::MAX / 4), 2, 200), MIN_RESERVATION_CAP);
+        assert_eq!(reservation(Some(u64::MAX), 8, 0), MIN_RESERVATION_CAP);
+        // A real long file keeps its exact reservation: 1 h of 48 kHz stereo from a 10 MB
+        // Opus file.
+        let hour = 48_000 * 3600;
+        assert_eq!(
+            reservation(Some(hour), 2, 10 * MB),
+            usize::try_from(hour * 2).unwrap()
+        );
+        // A large file with a lying header is bounded by what its bytes could hold.
+        assert_eq!(
+            reservation(Some(u64::MAX), 2, 100 * MB),
+            usize::try_from(100 * MB * MAX_SAMPLES_PER_BYTE).unwrap()
+        );
+    }
 
     const FIXTURES: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),

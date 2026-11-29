@@ -296,6 +296,96 @@ mod tests {
         assert_eq!(open(caf_at_rate(48_000.0, 48_000)), None);
     }
 
+    /// Opens `bytes` and decodes them: `Ok(frames)` or the error code. Never panics.
+    fn open_and_decode(bytes: &[u8]) -> Result<usize, Code> {
+        let audio = FrustbiteAudio::open_memory(bytes, None)?;
+        audio.info()?;
+        Ok(audio.decode()?.frames())
+    }
+
+    // Offsets in a `write_caf` file: header 8, `desc` chunk 12 + 32, `kuki` chunk 12 + 28 (body
+    // at 64, channels field at 80), `chan` 12 + 12, `pakt` chunk header at 116 (body at 128:
+    // packet count, valid frames, priming, remainder, then the varints at 152).
+    const KUKI_CHANNELS: usize = 80;
+    const PAKT_BODY: usize = 128;
+    const PAKT_VALID_FRAMES: usize = PAKT_BODY + 8;
+    const PAKT_SIZES: usize = PAKT_BODY + 24;
+
+    #[test]
+    fn caf_base_for_malformed_tests_is_valid() {
+        let bytes = caf_at_rate(48_000.0, 48_000);
+        assert_eq!(&bytes[116..120], b"pakt");
+        assert_eq!(u32_at(&bytes, KUKI_CHANNELS), 1);
+        assert_eq!(open_and_decode(&bytes), Ok(960));
+    }
+
+    #[test]
+    fn caf_cookie_with_a_bad_channel_count_is_an_error() {
+        for (channels, expected) in [(0u32, Code::DecodingError), (3, Code::UnsupportedFormat)] {
+            let mut bytes = caf_at_rate(48_000.0, 48_000);
+            bytes[KUKI_CHANNELS..KUKI_CHANNELS + 4].copy_from_slice(&channels.to_be_bytes());
+            assert_eq!(
+                open_and_decode(&bytes),
+                Err(expected),
+                "{channels} channels"
+            );
+        }
+    }
+
+    #[test]
+    fn caf_truncated_files_never_panic() {
+        let bytes = caf_at_rate(48_000.0, 48_000);
+        // Every cut: inside the header chunks, inside `pakt`, inside `data`.
+        for len in 0..bytes.len() {
+            match open_and_decode(&bytes[..len]) {
+                Ok(frames) => assert!(frames <= 960, "{len}: {frames} frames"),
+                Err(code) => assert_ne!(code, Code::Unknown, "{len}: unexpected Unknown"),
+            }
+        }
+    }
+
+    #[test]
+    fn caf_packet_sizes_that_overrun_data_never_panic() {
+        let mut bytes = caf_at_rate(48_000.0, 48_000);
+        // Both packets are shorter than 128 bytes, so each size is one varint byte; claim the
+        // largest one-byte size for both, more than `data` holds.
+        assert!(bytes[PAKT_SIZES] < 0x80 && bytes[PAKT_SIZES + 1] < 0x80);
+        bytes[PAKT_SIZES] = 0x7F;
+        bytes[PAKT_SIZES + 1] = 0x7F;
+        match open_and_decode(&bytes) {
+            Ok(frames) => assert!(frames <= 960, "{frames} frames"),
+            Err(code) => assert_ne!(code, Code::Unknown),
+        }
+    }
+
+    #[test]
+    fn caf_lying_frame_count_decodes_what_is_there() {
+        // A header that claims far more frames than the packets hold: decoding stops at the
+        // real audio and does not try to allocate for the claim.
+        let mut bytes = caf_at_rate(48_000.0, 48_000);
+        bytes[PAKT_VALID_FRAMES..PAKT_VALID_FRAMES + 8]
+            .copy_from_slice(&(u64::MAX / 4).to_be_bytes());
+        match open_and_decode(&bytes) {
+            Ok(frames) => assert!(frames <= 2 * 960, "{frames} frames"),
+            Err(code) => assert_ne!(code, Code::Unknown),
+        }
+    }
+
+    #[test]
+    fn caf_reads_ios_recorder_fixture() {
+        // Recorded by AVAudioRecorder on the iOS simulator (Opus, 48 kHz, mono, 2 s of the
+        // simulator's silent input): no `chan` chunk, priming 0, a large `free` chunk before
+        // `data`, and edit count 1.
+        let audio = FrustbiteAudio::open_file(format!("{FIXTURES}ios_recorder.caf"), None).unwrap();
+        let info = audio.info().unwrap();
+        assert_eq!(info.container, FrustbiteContainer::Caf as u32);
+        assert_eq!(info.codec, FrustbiteCodec::Opus as u32);
+        assert_eq!((info.sample_rate, info.channels), (48_000, 1));
+        // `afinfo ios_recorder.caf`: 100 packets, 96000 valid frames, no priming.
+        assert_eq!(info.total_frames, 96_000);
+        assert_eq!(audio.decode().unwrap().frames(), 96_000);
+    }
+
     fn rms(samples: &[f32]) -> f64 {
         (samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / samples.len() as f64).sqrt()
     }
