@@ -1,4 +1,4 @@
-## Unreleased
+## 0.1.0
 
 FLAC and Opus encoding. The native libraries change: the ABI version is now 3,
 so an older native library is refused. Each library grows by about 0.4 MB.

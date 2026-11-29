@@ -23,14 +23,14 @@ enum WaveformMode {
 
 /// Sample format of a written WAV file.
 enum WavFormat {
-  /// 16-bit integer PCM: the most compatible. Values outside [-1, 1] clip.
+  /// 16-bit integer PCM: the most compatible. Values outside `[-1, 1]` clip.
   pcm16,
 
-  /// 24-bit integer PCM. Values outside [-1, 1] clip.
+  /// 24-bit integer PCM. Values outside `[-1, 1]` clip.
   pcm24,
 
   /// 32-bit float: lossless for the edited signal, including values outside
-  /// [-1, 1].
+  /// `[-1, 1]`.
   float32,
 }
 

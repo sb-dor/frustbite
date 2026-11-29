@@ -122,7 +122,7 @@ final class Frustbite {
     return _cover;
   }
 
-  /// Summarises the source into [buckets] amplitudes in [0, 1].
+  /// Summarises the source into [buckets] amplitudes in `[0, 1]`.
   ///
   /// Decodes the whole source; heavy for long files. Throws
   /// [InvalidParameterException] unless [buckets] is in 1..100000.

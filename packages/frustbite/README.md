@@ -160,7 +160,7 @@ has no dependency on it.
 
 ```yaml
 dependencies:
-  frustbite: ^0.0.5
+  frustbite: ^0.1.0
 ```
 
 The package carries the prebuilt native library for every native target (12
@@ -404,7 +404,7 @@ everywhere else. frustbite reads both.
 ## Web
 
 Download `frustbite.wasm` from the GitHub Release `frustbite-v<version>`
-matching the package version (for example `frustbite-v0.0.5`) and put it in the
+matching the package version (for example `frustbite-v0.1.0`) and put it in the
 web root, then initialize before first use:
 
 ```dart
@@ -497,7 +497,7 @@ for the full table, including the rows where Frustbite is slower.
    `normalize`, `fadeIn`/`fadeOut`, `resample`, `toMono`/`toStereo`,
    `trimSilence`, `detectSilence` and `mix`, as a lazy pipeline run in one
    native call; WAV writing.
-3. **Writing.** FLAC and Opus encoders with `encode` and `saveAs` are done.
+3. **Writing.** FLAC and Opus encoders with `encode` and `saveAs` are done (0.1.0).
    Tag writing without re-encoding is still open.
 4. **Large files and CLI.** Streaming decode as a `Stream` of PCM chunks and a
    `frustbite info|waveform|convert|trim` command line tool.
