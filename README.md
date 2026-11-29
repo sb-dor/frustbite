@@ -28,6 +28,10 @@ Read the [documentation](https://sb-dor.github.io/frustbite/) or see the
 [package README](packages/frustbite/README.md) for API usage and the
 [roadmap](packages/frustbite/README.md#roadmap).
 
+New to audio, Rust or FFI? The [developer guide](docs/DEVELOPER_GUIDE.md)
+([на русском](docs/DEVELOPER_GUIDE.ru.md)) explains how frustbite works inside,
+step by step.
+
 Try it in the minimal [Flutter showcase](packages/showcase/README.md), and see
 how it compares with other Dart audio packages in the
 [benchmarks](packages/benchmark/README.md).
