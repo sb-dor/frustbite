@@ -3,7 +3,8 @@
 The rulings that shaped frustbite, with their status. Stage 1 rulings (R1 to
 R27) were made while building the reading stage; the distribution rulings (D-A
 to D-L, plus two deviations) came with distribution v2 (version 0.0.2). The editing
-rulings (E-A to E-H) came with stage 2.
+rulings (E-A to E-H) came with stage 2, and the encoding rulings (W-A to W-H)
+with the FLAC and Opus encoders of stage 3.
 
 Status: **adopted** (in force), **superseded** (replaced by a later entry),
 **lifted** (the restriction no longer applies).
@@ -259,3 +260,87 @@ The Dart package needs the new symbols, so a 0.0.2 library must be refused:
 `tool/verify_native.sh` expects 16 exports. The iOS libraries still import
 only `stat` and `fstat` among the required-reason APIs (`nm -u` rechecked, D-K
 unchanged). Status: adopted.
+
+## Stage 3 rulings (encoding)
+
+The design is in
+[superpowers/specs/2026-11-29-flac-opus-encoding-design.md](superpowers/specs/2026-11-29-flac-opus-encoding-design.md).
+
+### W-A. One entry point with an `AudioOutput`, one export with JSON
+
+`encode`, `encodeAsync`, `saveAs` and `saveAsAsync` on `Frustbite` and
+`AudioEdit` take a sealed `AudioOutput` with one class per format, each holding
+only its own settings. The core gets one new export,
+`frustbite_render_encoded`, that takes the output settings as UTF-8 JSON, as
+operations already are (E-A). A new format adds a JSON tag, not a method or an
+export. Methods per format and saving by file extension were rejected. Invalid
+settings throw `ArgumentError` when `encode` or `saveAs` is called. `toWav` and
+`saveWav` stay as they were. Status: adopted.
+
+### W-B. FLAC through `libflac-rs`
+
+`libflac-rs` 0.143.1 (BSD-3), pinned exactly, under the `flac` feature. It has
+no dependencies and no `unsafe`, writes a valid MD5, builds for wasm with
+identical bytes, and its size is within a few percent of ffmpeg's level 5.
+`flacenc` (its default features start threads) and `rusty_flac` (traps on wasm
+in its default build) were rejected. Levels 0 to 8 (default 5), 16 or 24 bit,
+up to 8 channels; samples are quantized with the rounding and clamping of
+`wav.rs`. Status: adopted.
+
+### W-C. Opus encoding with `opus-pure`, Ogg from its own writer
+
+`opus-pure` 0.2.5, already the decoder and still pinned, also encodes. In the
+spike its quality matched libopus (speech at 24 kbps: SNR 12.78 against
+12.81 dB), and its Ogg writer is the only one that gets pre-skip, granule
+positions and the end trim right, so the decoded length equals the source.
+`ruopus` (slower, loses everything above 12 kHz, cuts the end), `rusty-opus`
+and `opus-rs` were rejected. The vendor string is `frustbite`. Status: adopted.
+
+### W-D. Opus is always encoded at 48 kHz
+
+48 kHz is the rate Opus decoders output and CAF states. A source at another
+rate is resampled first with the existing rubato path (E-D): simpler, and one
+CAF layout. Encoding 16 kHz speech directly would save only some CPU. Frames
+are 20 ms. Status: adopted.
+
+### W-E. Two presets, voice and music
+
+Voice: mono, 24 kbps, speech (VOIP) mode. Music: the source's channels up to 2,
+96 kbps, music mode. Both: complexity 10, VBR on, Ogg. Each takes overrides for
+`bitrate` (6 000 to 510 000), `container`, `complexity` and `vbr`, and music
+takes `channels`. The names follow the two jobs people asked for. Status:
+adopted.
+
+### W-F. Opus in CAF, written by frustbite, for iPhone
+
+Apple plays Opus in CAF through `AVAudioFile`, `AVAudioPlayer` and `AVPlayer`
+(checked on the iOS 26.5 simulator with frustbite's own files). Opus in Ogg
+plays through `AVPlayer` only: `AVAudioPlayer` rejected a stereo music file,
+and older iOS versions are undocumented. Opus in MP4 plays through `AVPlayer`
+only, and WebM not at all. So the advice is CAF for an iPhone without extra
+apps and Ogg everywhere else. The layout is the one `afconvert` writes: `desc`,
+a 28-byte `kuki` (a 24-byte cookie plays in `AVPlayer` only), `chan`, `pakt`
+with the priming and remainder frames, then `data`. `opus-pure`'s own CAF
+writer differs (no `kuki`, `pakt` after `data`), so `caf.rs` writes it. frustbite
+also reads Opus in CAF, `afconvert` output included, through symphonia's `caf`
+demuxer (MPL-2.0). Status: adopted.
+
+### W-G. More than two channels
+
+Opus here has one or two channels (no channel-mapping family 1). A source with
+more than two channels encodes to mono (the voice preset or `channels: 1`),
+which averages all channels. Stereo Opus from it fails with `UnsupportedFormat`,
+because the existing many-to-two conversion keeps two channels and drops the
+rest, the centre included. FLAC takes up to 8 channels as they are. Status:
+adopted.
+
+### W-H. ABI version 3; 17 exports; no new features
+
+The new export and the new container value need a new ABI: `FRUSTBITE_ABI_VERSION`
+and `frustbiteAbiVersion` are 3, and `tool/verify_native.sh` expects 17 exports.
+Error code 7 is `EncodingError` (`EncodingException` in Dart); container 7 is
+`Caf` (`AudioContainer.caf`). The `flac` feature also pulls `libflac-rs` and
+the `opus` feature also enables the encoder and CAF, so there are no new
+feature names; a build without a feature gives `UnsupportedFormat` for that
+output. Each native library grows by about 0.4 MB. Encoding works in memory;
+streaming is stage 4. Status: adopted.

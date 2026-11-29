@@ -1,3 +1,37 @@
+## Unreleased
+
+FLAC and Opus encoding. The native libraries change: the ABI version is now 3,
+so an older native library is refused. Each library grows by about 0.4 MB.
+
+- New `encode`, `encodeAsync`, `saveAs` and `saveAsAsync` on `Frustbite` and
+  `AudioEdit`. `toWav` and `saveWav` are unchanged. `saveAs` throws
+  `UnsupportedError` on the web; `encode` works there.
+- New `AudioOutput`: `AudioOutput.wav()`, `AudioOutput.flac({level, bitDepth})`,
+  `AudioOutput.opusVoice({bitrate, container, complexity, vbr})` and
+  `AudioOutput.opusMusic({bitrate, channels, container, complexity, vbr})`,
+  with `fileExtension` and `mimeType`. New enums `FlacBitDepth` and
+  `OpusContainer` (`ogg`, `caf`). Settings out of range throw `ArgumentError`
+  when `encode` or `saveAs` is called.
+- FLAC: levels 0 to 8 (default 5), 16 or 24 bit, up to 8 channels. Opus: voice
+  is mono at 24 kbps in speech mode; music keeps the source's channels (up to
+  2) at 96 kbps in music mode; Ogg by default, or CAF for iPhone. Opus is
+  always encoded at 48 kHz, so other rates are resampled first. Stereo Opus
+  from a source with more than two channels throws
+  `UnsupportedFormatException`; mono averages all channels.
+- New `EncodingException` (error code 7) for an encoder that fails.
+- New `AudioContainer.caf`. frustbite now reads Opus in CAF too, including
+  files made by Apple's `afconvert`.
+- Native: new export `frustbite_render_encoded` (17 exports, ABI version 3),
+  container value 7 is `Caf`. New dependency `libflac-rs` 0.143.1 (BSD-3, in
+  the `flac` feature) and symphonia's `caf` demuxer (MPL-2.0, in the `opus`
+  feature). The `opus-pure` decoder now also encodes. No new Cargo feature
+  names.
+- Known limits: frustbite cannot open an empty FLAC again (the file is valid;
+  the decoder rejects it). An empty source saved as CAF decodes to 648 frames
+  of silence on Apple. Encoding works in memory. No tags are written. There is
+  still no MP3 or AAC output.
+- The showcase saves as WAV, FLAC, or Opus (voice or music, Ogg or CAF).
+
 ## 0.0.5
 
 Documentation. The library and its native libraries are unchanged from 0.0.4.

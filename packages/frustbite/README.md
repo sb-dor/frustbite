@@ -8,9 +8,9 @@
 <img src="https://raw.githubusercontent.com/sb-dor/frustbite/main/packages/frustbite/doc/showcase.webp" alt="frustbite: the showcase app on iPhone in light and dark mode, with stream info, tags, cover art and a waveform, next to an editing example" width="100%">
 
 Read and edit audio from pure Dart: stream info, tags, cover art, waveforms and
-decoded PCM; trim, join, mix, fade, normalize, resample and save as WAV. A Rust
-crate does the work through FFI and Dart build hooks on native platforms and
-through WebAssembly on the web.
+decoded PCM; trim, join, mix, fade, normalize, resample and save as WAV, FLAC
+or Opus. A Rust crate does the work through FFI and Dart build hooks on native
+platforms and through WebAssembly on the web.
 
 Full documentation: <https://sb-dor.github.io/frustbite/>.
 
@@ -61,9 +61,9 @@ frustbite reads and edits audio. It does not:
   platform cannot decode, such as Opus or Vorbis on iOS.
 - **Record.** It has no microphone input. Record with another package, then
   open the file or bytes with frustbite.
-- **Encode compressed formats yet.** Output is WAV. FLAC and Opus encoders and
-  tag writing are on the [roadmap](#roadmap); for why there is no MP3 or AAC
-  output, see [Output formats](#output-formats-wav-flac-opus-mp3-and-aac).
+- **Write MP3 or AAC, or tags.** Output is WAV, FLAC or Opus. Tag writing is
+  on the [roadmap](#roadmap); for why there is no MP3 or AAC output, see
+  [Output formats](#output-formats-wav-flac-opus-mp3-and-aac).
 - **Open URLs.** It takes a file path or bytes, so download the file first.
 
 Playing an edit with `audioplayers`:
@@ -85,7 +85,8 @@ Future<void> preview(Frustbite song, AudioPlayer player) async {
 ## Output formats: WAV, FLAC, Opus, MP3 and AAC
 
 frustbite reads all of these formats (see [Formats](#formats)). This section is
-about **saving**, which today means WAV.
+about **saving**: WAV, FLAC and Opus are written; MP3 and AAC are not. How to
+save is in [Encoding](#encoding).
 
 | Format | Compression | One minute of stereo | Quality | Plays everywhere? |
 | --- | --- | --- | --- | --- |
@@ -93,7 +94,7 @@ about **saving**, which today means WAV.
 | **FLAC** | lossless | about 5 to 6 MB | the original | almost everywhere |
 | **MP3** | lossy | about 1 MB at 128 kbps | good | yes |
 | **AAC** | lossy | about 1 MB | better than MP3 | yes |
-| **Opus** | lossy | about 0.5 to 1 MB | the best per kilobyte | not well on Apple platforms |
+| **Opus** | lossy | about 0.2 to 0.7 MB | the best per kilobyte | Android, browsers, most apps; on Apple, in a CAF file |
 
 - **WAV** is sound with no compression: a 44-byte header that says, for
   example, "stereo, 44100 Hz, 16-bit", then the samples one after another.
@@ -106,8 +107,8 @@ about **saving**, which today means WAV.
   archives.
 - **Opus** is a modern lossy format designed for the internet, used for voice
   messages in WhatsApp and Telegram, calls in Discord and WebRTC, and audio on
-  YouTube. Speech stays clear at 16 to 24 kbps. Apple platforms play it only
-  in some containers.
+  YouTube. Speech stays clear at 16 to 24 kbps. Apple platforms play it from
+  a CAF file; see [Encoding](#encoding).
 
 Converting an MP3 to WAV is one line, `Frustbite.fromFile('song.mp3').saveWav('song.wav')`,
 and works the same for every format frustbite reads. It does not bring back
@@ -117,7 +118,7 @@ to a speech model, or to keep the result of an edit without losing more.
 
 ### Why WAV first
 
-WAV needs no encoder. frustbite writes it by hand in about 130 lines of Rust,
+WAV needs no encoder, so it came first. frustbite writes it by hand in about 130 lines of Rust,
 with no dependency. It loses nothing, so an edit can be saved and edited again
 any number of times without getting worse. And `render()` gives back a normal
 `Frustbite` held as a float WAV in memory, so every method works on the result.
@@ -139,8 +140,8 @@ trouble.
   (`fdk-aac` under its own non-free license, `libxaac`). AAC is also still
   licensed through a patent pool.
 
-The plan is FLAC and Opus first, since pure-Rust encoders with fitting licenses
-exist for both. MP3 can follow once a good pure-Rust encoder does. AAC is
+FLAC and Opus came first, since encoders with fitting licenses exist for both.
+MP3 can follow once a good pure-Rust encoder does. AAC is
 further off, most likely through the encoders the operating systems ship
 (Apple, Android and Windows have one; Linux does not). Until then, an app can
 take the WAV from frustbite and compress it with a platform encoder or another
@@ -152,7 +153,7 @@ The [Flutter showcase](https://github.com/sb-dor/frustbite/tree/main/packages/sh
 pictured at the top, opens an audio file or a bundled sample and shows its
 stream info, tags, cover art and waveform. Its editor trims, fades, normalizes,
 resamples and converts to mono, plays the source and the result, and saves the
-result as WAV. The showcase plays audio with `audioplayers`; frustbite itself
+result as WAV, FLAC or Opus. The showcase plays audio with `audioplayers`; frustbite itself
 has no dependency on it.
 
 ## Install
@@ -272,7 +273,7 @@ an advisory hint, and a wrong hint is not an error.
 | ALAC | MP4/M4A |
 | FLAC | FLAC |
 | Vorbis | Ogg |
-| Opus | Ogg, WebM/Matroska |
+| Opus | Ogg, WebM/Matroska, CAF |
 | PCM | WAV |
 
 Known limitations:
@@ -281,8 +282,12 @@ Known limitations:
   `UnsupportedFormatException` when SBR is signalled explicitly. Implicit-SBR
   and ADTS HE-AAC cannot be detected when the file is opened and may decode as
   the AAC-LC core.
-- **Opus in MP4** is unsupported in stage 1. Opus in Ogg and in WebM/Matroska
-  is supported.
+- **Opus in MP4** is unsupported. Opus in Ogg, in WebM/Matroska and in CAF
+  (including files from Apple's `afconvert`) is supported.
+- **An empty FLAC** (no samples) cannot be opened again. frustbite writes a
+  valid file; the decoder it reads with rejects it.
+- **An empty source in CAF** decodes to 648 frames of silence on Apple. frustbite
+  reads it as 0 frames.
 - **WebM** gives no tags (the tag library has no Matroska support). Its
   duration may include up to one packet of tail padding.
 - **m4a and ADTS**: `totalFrames` includes the 1024-frame AAC priming. It is
@@ -330,6 +335,72 @@ Every terminal has an async form (`renderAsync`, `toWavAsync`,
 [Editing guide](https://sb-dor.github.io/frustbite/editing) for the semantics
 of each operation.
 
+## Encoding
+
+`encode` and `saveAs` write WAV, FLAC or Opus. Both exist on `Frustbite` (a
+source as it is) and on `AudioEdit` (the result of an edit), and each has an
+async form, `encodeAsync` and `saveAsAsync`. What to write is an `AudioOutput`:
+
+```dart
+// Bytes in memory (every platform, the web included):
+final voice = await clip
+    .edit()
+    .trimSilence()
+    .normalize()
+    .encodeAsync(AudioOutput.opusVoice());
+final song = audio.encode(const AudioOutput.flac());
+
+// Files (not on the web):
+audio.saveAs('song.flac', const AudioOutput.flac(level: 8));
+audio.saveAs('voice.caf', AudioOutput.opusVoice(container: OpusContainer.caf));
+await audio
+    .edit()
+    .trim(end: const Duration(seconds: 30))
+    .saveAsAsync('clip.ogg', AudioOutput.opusMusic(bitrate: 128000));
+```
+
+| Output | Settings |
+| --- | --- |
+| `AudioOutput.wav()` | `format`: `WavFormat.pcm16` (default), `pcm24` or `float32`. Same as `toWav`. |
+| `AudioOutput.flac()` | `level` 0 to 8 (default 5), `bitDepth`: `FlacBitDepth.bits16` (default) or `bits24`. Lossless, up to 8 channels. |
+| `AudioOutput.opusVoice()` | Mono, 24 kbps, speech mode. |
+| `AudioOutput.opusMusic()` | The source's channels (up to 2), 96 kbps, music mode. |
+
+The two Opus presets take `bitrate` (6000 to 510000 bits per second),
+`container`, `complexity` (0 to 10, default 10) and `vbr` (default on);
+`opusMusic` also takes `channels` (1 or 2). The container is
+`OpusContainer.ogg` (default) or `OpusContainer.caf`. Settings out of range
+throw `ArgumentError` when `encode` or `saveAs` is called.
+`output.fileExtension` (`wav`, `flac`, `ogg`, `caf`) and `output.mimeType` help
+name and send the result. `saveAs` does not look at the file name. `toWav` and
+`saveWav` work as before.
+
+An encoder that fails throws `EncodingException`.
+
+Notes:
+
+- Opus is always encoded at 48 kHz; a source at another rate is resampled first.
+  The decoded length matches the source.
+- Opus from a source with more than two channels: mono output averages them
+  all; stereo output fails with `UnsupportedFormatException`. FLAC takes up to
+  8 channels as they are.
+- Everything is encoded in memory, as with WAV. Streaming is planned.
+- No tags are written yet.
+- On the web, `saveAs` throws `UnsupportedError`; use `encode`.
+
+### Ogg or CAF for Opus
+
+Opus in Ogg is the standard container: it plays on Android, in browsers, in
+Telegram, WhatsApp and VLC. Apple is less sure. In tests on the iOS 26.5
+simulator with frustbite's own files, FLAC and Opus in CAF played through
+`AVAudioFile`, `AVAudioPlayer` and `AVPlayer` (the player that Flutter player
+packages use). Opus in Ogg played through `AVPlayer`, but `AVAudioPlayer`
+rejected a stereo music file, and support on older iOS versions is not
+documented. Apple documents Opus in CAF since iOS 11.
+
+So: use CAF for a file that an iPhone plays without extra apps, and Ogg
+everywhere else. frustbite reads both.
+
 ## Web
 
 Download `frustbite.wasm` from the GitHub Release `frustbite-v<version>`
@@ -341,7 +412,8 @@ await Frustbite.initialize();
 final audio = Frustbite.fromMemory(bytes);
 ```
 
-`fromFile` and `saveWav` throw `UnsupportedError` on the web (use `toWav`). On pages whose CSP forbids
+`fromFile`, `saveWav` and `saveAs` throw `UnsupportedError` on the web (use
+`toWav` or `encode`). On pages whose CSP forbids
 `unsafe-eval`, a Rust panic inside wasm under dart2wasm escapes as a raw
 JavaScript error instead of `UnknownFrustbiteException`.
 
@@ -425,8 +497,8 @@ for the full table, including the rows where Frustbite is slower.
    `normalize`, `fadeIn`/`fadeOut`, `resample`, `toMono`/`toStereo`,
    `trimSilence`, `detectSilence` and `mix`, as a lazy pipeline run in one
    native call; WAV writing.
-3. **Writing.** flac and opus encoders, `encode` and `saveToFile`, and
-   tag writing without re-encoding.
+3. **Writing.** FLAC and Opus encoders with `encode` and `saveAs` are done.
+   Tag writing without re-encoding is still open.
 4. **Large files and CLI.** Streaming decode as a `Stream` of PCM chunks and a
    `frustbite info|waveform|convert|trim` command line tool.
 5. **Publishing.** First stable release with prebuilt binaries for all targets.

@@ -51,8 +51,8 @@ frustbite — это Dart-пакет, который читает и редак�
   `just_audio`, `media_kit`) и отдают ему байты из `toWav()`. Так на iOS
   играют даже Opus и Vorbis, которые система сама не умеет;
 - не записывает звук с микрофона;
-- пока не кодирует в сжатые форматы (MP3, AAC, FLAC, Opus): на выходе только
-  WAV. Почему так и что дальше — в разделе 1.2;
+- не пишет MP3 и AAC, а также теги: на выходе WAV, FLAC или Opus. Почему так и
+  что дальше — в разделе 1.2;
 - не открывает URL: файл нужно сначала скачать самому.
 
 Сам пакет не зависит от других Dart-пакетов, и так должно остаться. Свой
@@ -81,9 +81,9 @@ frustbite — это Dart-пакет, который читает и редак�
                                                │  │
 ┌──────────────────────────────────────────────▼──▼──────────────────────────────┐
 │ Rust-ядро  native/  →  libfrustbite.dylib / .so / frustbite.dll / .wasm        │
-│   ffi.rs  →  probe, decode, waveform, tags, edit, wav, silence (.rs)           │
+│   ffi.rs  →  probe, decode, waveform, tags, edit, wav, silence, encode (.rs)   │
 │                 │                                                              │
-│                 └── библиотеки: symphonia, opus-pure, lofty (теги), rubato     │
+│                 └── библиотеки: symphonia, opus-pure, libflac-rs, lofty, rubato│
 └────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -137,7 +137,7 @@ frustbite делает всё это одним пакетом:
 
 То же по-английски есть в README пакета, раздел «Output formats: WAV, FLAC,
 Opus, MP3 and AAC». **Читать** frustbite умеет все эти форматы. **Сохранять**
-пока умеет только в WAV.
+умеет в WAV, FLAC и Opus (`encode` и `saveAs`); MP3 и AAC не пишет.
 
 | Формат | Сжатие | Минута стерео | Качество | Играет везде? |
 |---|---|---|---|---|
@@ -145,7 +145,7 @@ Opus, MP3 and AAC». **Читать** frustbite умеет все эти фор�
 | **FLAC** | без потерь | около 5–6 МБ | оригинал | почти везде |
 | **MP3** | с потерями | около 1 МБ (128 kbps) | хорошее | да |
 | **AAC** | с потерями | около 1 МБ | лучше MP3 | да |
-| **Opus** | с потерями | около 0,5–1 МБ | лучшее на килобайт | на Apple слабо |
+| **Opus** | с потерями | около 0,2–0,7 МБ | лучшее на килобайт | Android, браузеры, большинство приложений; на Apple в файле CAF |
 
 **WAV** — звук без сжатия. В файле заголовок на 44 байта («стерео, 44100 Гц,
 16 бит»), а за ним просто числа подряд: левый, правый, левый, правый… По
@@ -184,8 +184,10 @@ Android, Windows, Linux, macOS, на iOS с iOS 11 и во всех основн
 Лучшее качество на килобайт: при 64–96 kbps он звучит примерно как MP3 при
 128 kbps и выше, а речь разборчива уже на 16–24 kbps. Используется в
 голосовых WhatsApp и Telegram, в звонках Discord, Zoom и WebRTC, в звуке
-YouTube. Формат свободный, без патентов. Минус: Apple поддерживает его только
-в некоторых контейнерах.
+YouTube. Формат свободный, без патентов. Минус: Apple играет его только
+в некоторых контейнерах. frustbite пишет Opus в двух: **Ogg** (стандартный:
+Android, браузеры, Telegram, WhatsApp, VLC) и **CAF** (контейнер Apple; играет
+на iPhone через все API). Подробности в разделе 8.1.
 
 **Почему сначала WAV:**
 
@@ -226,12 +228,12 @@ YouTube. Формат свободный, без патентов. Минус: A
    только в кодере. AAC до сих пор лицензируют через патентный пул, так что
    с ним рискованнее.
 
-**План.** Сначала FLAC и Opus (этап 3): для них есть кодеры на чистом Rust с
-подходящими лицензиями. FLAC: `flacenc`, `libflac-rs`. Opus: `ruopus` (MIT),
-`opus-rs` и `rusty-opus` (BSD-3). Их ещё надо проверить: сборку в wasm (у
-`flacenc` по умолчанию включена многопоточность) и качество Opus против
-эталонного libopus. Кодеры лучше сделать Cargo features, как декодеры
-(`formats`), чтобы каждый собирал только нужное. MP3 добавим, когда появится
+**Что сделано и что дальше.** Сначала FLAC и Opus (этап 3, кодеры; решения
+W-A…W-H в `docs/DECISIONS.md`): `libflac-rs` для FLAC (BSD-3) и `opus-pure`,
+который уже наш декодер, для Opus. Оба проверены на пробном прогоне: они
+собираются в wasm, а качество Opus на уровне эталонного libopus. Они сидят за
+уже существующими features `flac` и `opus`, так что каждый по-прежнему собирает
+только нужное. MP3 добавим, когда появится
 зрелый кодер на Rust. AAC, скорее всего, через системные кодеры (Apple
 AudioToolbox, Android MediaCodec, Windows Media Foundation), но на Linux такого
 нет, и «одинаково везде» уже не получится. Пока приложение может взять WAV из
@@ -390,8 +392,8 @@ pub unsafe extern "C" fn frustbite_abi_version() -> u32 { ... }
 
 1. **Функция возвращает код ошибки** (`FrustbiteErrorCode`): `0` = Success,
    `1` InvalidPath, `2` UnsupportedFormat, `3` DecodingError, `4` IoError,
-   `5` InvalidPointer, `6` InvalidParameter, `99` Unknown. Код `7`
-   зарезервирован под будущий `EncodingError`.
+   `5` InvalidPointer, `6` InvalidParameter, `7` EncodingError (кодер не
+   справился), `99` Unknown.
 2. **Результаты возвращаются через out-параметры**, то есть указатели, куда Rust
    записывает ответ. Пишет он их **только при Success**.
 3. **Аудио-объект — это непрозрачный указатель** `FrustbiteAudio*` (handle). Dart
@@ -400,7 +402,7 @@ pub unsafe extern "C" fn frustbite_abi_version() -> u32 { ... }
 4. **Буферы, которые выделил Rust, освобождает тоже Rust**, через
    `frustbite_free_f32(ptr, len)` или `frustbite_free_bytes(ptr, len)`. Длина
    передаётся та же, что вернулась.
-5. **Версия ABI.** `frustbite_abi_version()` возвращает число (сейчас `2`). Dart
+5. **Версия ABI.** `frustbite_abi_version()` возвращает число (сейчас `3`). Dart
    сверяет его со своим `frustbiteAbiVersion` в `lib/src/abi.dart`. Если числа не
    совпали, бинарник не от этой версии пакета, и Dart бросает `StateError`.
 
@@ -422,6 +424,7 @@ pub unsafe extern "C" fn frustbite_abi_version() -> u32 { ... }
 | `frustbite_free_bytes(ptr, len)` | освободить байтовый буфер |
 | `frustbite_render(audio, sources, sources_len, ops, ops_len, out)` | применить шаги редактирования (JSON) и вернуть новый handle |
 | `frustbite_render_wav(audio, sources, sources_len, ops, ops_len, format, …)` | то же, но вернуть байты WAV |
+| `frustbite_render_encoded(audio, sources, sources_len, ops, ops_len, output, output_len, …)` | то же, но вернуть байты файла WAV, FLAC или Opus; `output` — настройки в JSON |
 | `frustbite_detect_silence(audio, threshold_db, min_duration_ms, out, out_len)` | найти паузы (пары начало/конец в микросекундах) |
 | `frustbite_free_u64(ptr, len)` | освободить буфер `u64` (результат `detect_silence`) |
 | `frustbite_alloc` / `frustbite_dealloc` | только wasm: выделение памяти для веба |
@@ -698,15 +701,20 @@ frustbite/
 | `tags.rs` | теги и обложка через `lofty`, результат в JSON |
 | `edit.rs` | **редактирование** (этап 2): список операций `Op` из JSON, `render()` применяет их по порядку к декодированному PCM; ресэмплинг через `rubato` |
 | `wav.rs` | запись WAV (16 бит, 24 бита, float32) вручную, без зависимостей |
+| `encode.rs` | **кодирование** (этап 3): разбирает настройки выхода (JSON) и отдаёт PCM нужному кодеру; стоит за `frustbite_render_encoded` |
+| `flac_enc.rs` | кодер FLAC на `libflac-rs`: float-отсчёты → целые 16 или 24 бита с тем же округлением и обрезкой, что в `wav.rs` |
+| `opus_enc.rs` | кодер Opus на `opus-pure`: ресэмплинг в 48 кГц, моно или стерео, Ogg через писатель `opus-pure`, CAF через `caf.rs` |
+| `caf.rs` | Opus в CAF: пишет раскладку, которую пишет `afconvert` от Apple (и которая играет на iOS), и читает её обратно |
 | `silence.rs` | потоковый поиск тишины `detect_silence` (не держит весь звук в памяти) |
 | `wasm_alloc.rs` | только для wasm: `frustbite_alloc`/`frustbite_dealloc` |
 
 Сторонние библиотеки (все на чистом Rust, чтобы собиралось в wasm):
 
-- **symphonia** — контейнеры (mp3, mp4/m4a, ogg, mkv/webm, wav, flac, adts) и
+- **symphonia** — контейнеры (mp3, mp4/m4a, ogg, mkv/webm, caf, wav, flac, adts) и
   декодеры (mp3, aac, alac, flac, vorbis, pcm);
-- **opus-pure** — декодер Opus (symphonia его не умеет). Почему выбран он,
-  написано в `native/RESEARCH.md`;
+- **opus-pure** — декодер Opus (symphonia его не умеет) и кодер Opus. Почему
+  выбран он, написано в `native/RESEARCH.md`;
+- **libflac-rs** — кодер FLAC (BSD-3, feature `flac`);
 - **lofty** — теги (ID3, Vorbis comments, MP4) и обложки;
 - **serde_json** — отдаёт теги в Dart как JSON и читает список операций
   редактирования;
@@ -738,7 +746,8 @@ pub struct FrustbiteAudio {
 | Файл | Что внутри |
 |---|---|
 | `frustbite_base.dart` | **класс `Frustbite`**: `fromFile`, `fromMemory`, `info`, `tags`, `cover`, `waveform`, `decode`, `edit`, `concat`, `toWav`, `saveWav`, `detectSilence`, `*Async`, `dispose`, счётчик `_busy` |
-| `audio_edit.dart` | `AudioEdit` (часть `frustbite_base.dart` через `part`): копит операции, кодирует их в JSON и одним вызовом `frustbite_render` / `frustbite_render_wav` получает результат |
+| `audio_edit.dart` | `AudioEdit` (часть `frustbite_base.dart` через `part`): копит операции, кодирует их в JSON и одним вызовом `frustbite_render` / `frustbite_render_wav` / `frustbite_render_encoded` получает результат |
+| `audio_output.dart` | `AudioOutput` (`wav`, `flac`, `opusVoice`, `opusMusic`) с `FlacBitDepth`, `OpusContainer`; проверяет настройки и превращает их в JSON для `encode` и `saveAs` |
 | `silence_range.dart` | `SilenceRange` — результат `detectSilence` |
 | `backend.dart` | условный импорт: на нативе `backend_native.dart`, в браузере `web/backend_web.dart` |
 | `backend_native.dart` | `BackendAudio` поверх FFI: финализатор, проверка ABI, копирование буферов, `Isolate.run` |
@@ -748,7 +757,7 @@ pub struct FrustbiteAudio {
 | `audio_enums.dart` | публичные `AudioCodec`, `AudioContainer`, `WaveformMode` и перевод в «проводные» числа |
 | `audio_info.dart`, `audio_tags.dart`, `audio_pcm.dart`, `waveform.dart` | классы результатов |
 | `frustbite_exception.dart` | `FrustbiteException` и наследники, `checkError(code)` |
-| `abi.dart` | `frustbiteAbiVersion = 2` и проверка |
+| `abi.dart` | `frustbiteAbiVersion = 3` и проверка |
 | `hook/*.dart` | код build hook (раздел 5) |
 
 Пример использования:
@@ -805,6 +814,36 @@ song.dispose();
 меняет сигнатуры ABI, а веб и натив передают одни и те же байты. Подробнее —
 решения E-A…E-G в `docs/DECISIONS.md`.
 
+**Кодирование (этап 3).** `encode(output)` и `saveAs(path, output)` (и формы
+`*Async`) есть у `Frustbite` и у `AudioEdit`. `output` — это `AudioOutput`: он
+сам проверяет свои настройки (плохой битрейт даёт `ArgumentError` ещё до
+вызова натива) и превращает их в JSON вроде
+`{"format":"opus","application":"voip","channels":1,"bitrate":24000,"container":"caf","complexity":10,"vbr":true}`.
+`frustbite_render_encoded` получает PCM так же, как `frustbite_render_wav`, а
+затем `encode.rs` отдаёт его в `flac_enc.rs` или `opus_enc.rs`. Байты
+освобождаются `frustbite_free_bytes`. Если кодер не справился, будет код
+ошибки 7 (`EncodingException`). Решения W-A…W-H.
+
+- **FLAC:** уровни 0–8, 16 или 24 бита, до 8 каналов.
+- **Opus:** всегда 48 кГц (другие частоты сначала ресэмплируются), кадры по
+  20 мс, моно или стерео. Голосовой пресет: моно, 24 kbps, режим речи; музыка
+  сохраняет каналы источника (до 2) при 96 kbps. Моно-выход усредняет все
+  каналы; стерео из больше чем двух каналов даёт `UnsupportedFormat`.
+- **Ogg или CAF.** CAF повторяет раскладку `afconvert`: `desc`, `kuki` на 28
+  байт, `chan`, `pakt`, `data`. `kuki` на 24 байта играет только в `AVPlayer`.
+  На симуляторе iOS 26.5 FLAC и Opus в CAF играли через `AVAudioFile`,
+  `AVAudioPlayer` и `AVPlayer`; Opus в Ogg играл через `AVPlayer`, но
+  `AVAudioPlayer` отверг стерео-музыку, а старые версии iOS не описаны. Итог:
+  CAF для iPhone без доп. приложений, Ogg везде в остальных местах. Opus в CAF
+  frustbite тоже читает, включая файлы `afconvert`.
+- **Ограничения:** пустой FLAC (0 кадров) frustbite заново не откроет (предел
+  symphonia, сам файл верный); пустой источник в CAF на Apple декодируется в
+  648 кадров тишины (frustbite читает 0); всё кодируется в памяти (потоки —
+  этап 4); теги не пишутся.
+- **Размер:** каждая нативная библиотека растёт примерно на 0,4 МБ. Новых имён
+  Cargo features нет: `flac` дополнительно тянет `libflac-rs`, `opus`
+  включает кодер и CAF.
+
 ### 8.2. Showcase: приложение-демо с редактором
 
 `packages/showcase/` — Flutter-приложение, которое не публикуется
@@ -833,8 +872,9 @@ song.dispose();
    слайдера нет специально: на длинных файлах всё бы дёргалось.
 4. **Воспроизведение** исходника и результата идёт через байты `toWavAsync()`,
    поэтому на iOS играют и Opus/Vorbis.
-5. **Save WAV** берёт формат из списка (16 бит, 24 бита, float), вызывает
-   `toWavAsync(format:)` и сохраняет `<имя>-edited.wav` через
+5. **Save** берёт формат из списка (WAV 16 бит, 24 бита или float; FLAC;
+   Opus голос или музыка, в Ogg или CAF), вызывает `encodeAsync(output)` и
+   сохраняет `<имя>-edited.<расш.>` (`output.fileExtension`) через
    `FilePicker.saveFile` (работает и на вебе).
 6. **Время жизни.** Редактор освобождает свои результаты и плеер, а исходный
    `Frustbite` принадлежит главному экрану. Если экран закрыли, пока шёл
@@ -947,7 +987,7 @@ tool/verify_native.sh /tmp/out/macos_arm64/libfrustbite.dylib macos_arm64
 
 Скрипт проверяет:
 
-- экспортируется ровно 16 функций, все с префиксом `frustbite_`;
+- экспортируется ровно 17 функций, все с префиксом `frustbite_`;
 - на Android выравнивание 16 КБ;
 - на Linux glibc не новее 2.17 и нет лишних зависимостей;
 - на Apple правильный install name и минимальная ОС;

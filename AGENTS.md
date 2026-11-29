@@ -7,6 +7,7 @@ A pure-Dart audio library backed by a Rust crate through FFI and Dart build hook
 - `native/`: Rust crate (`staticlib` + `cdylib`).
   - `src/lib.rs`: crate entry; `src/ffi.rs`: C ABI; `src/error.rs`: `FrustbiteErrorCode`; `src/wasm_alloc.rs`: wasm32-only alloc/dealloc.
   - Editing: `src/edit.rs` (JSON operation list `Op`, `render`, rubato resampling), `src/wav.rs` (WAV writer, `FrustbiteWavFormat`), `src/silence.rs` (streaming `detect_silence`).
+  - Encoding: `src/encode.rs` (parses the output JSON and dispatches; behind `frustbite_render_encoded`), `src/flac_enc.rs` (FLAC through `libflac-rs`), `src/opus_enc.rs` (Opus through `opus-pure`; Ogg and CAF), `src/caf.rs` (writes and reads Opus in CAF).
   - `include/frustbite.h`: generated C header.
   - `cbindgen.toml`, `rust-toolchain.toml`, `.cargo/config.toml`.
 - `packages/frustbite/`: the Dart package.
@@ -16,12 +17,12 @@ A pure-Dart audio library backed by a Rust crate through FFI and Dart build hook
   - `tool/stage_package.dart (--from-dir <dir> | --from-release <tag>) --out <dir>`: stages the package outside the repo for publishing: the git-tracked files, `native/` as `rust/` (Cargo.toml (plus an empty `[workspace]` table), Cargo.lock, build.rs, a trimmed `rust-toolchain.toml` (channel + `profile = "minimal"`; the hook adds the one target), `src/`, and `cargo-config.toml`, the Windows `+crt-static` tables of `.cargo/config.toml`: pub drops hidden files, so the hook passes it with `--config`), the libraries as `prebuilt/<os>-<arch>[-sim]/<one file name>` and `prebuilt/checksums.json`. Fails with fewer than 12 libraries (`--allow-partial` is for local tests). `tool/check_pubignore.dart <staged dir>` checks the staged `.pubignore` keeps `prebuilt/` and `rust/` and drops `rust/target/`.
   - `lib/src/bindings/bindings.dart`: generated `@Native` bindings; `lib/src/enums.dart`: generated shared enums.
   - `lib/src/abi.dart`: ABI constant and check; `tool/generate_bindings.dart`: generator.
-  - `lib/src/audio_edit.dart` (`part of` `frustbite_base.dart`): the lazy `AudioEdit` builder; it encodes the operations as JSON for `frustbite_render`/`frustbite_render_wav`.
+  - `lib/src/audio_edit.dart` (`part of` `frustbite_base.dart`): the lazy `AudioEdit` builder; it encodes the operations as JSON for `frustbite_render`/`frustbite_render_wav`/`frustbite_render_encoded`. `lib/src/audio_output.dart`: `AudioOutput` (WAV, FLAC and Opus settings) for `encode`/`saveAs`.
   - `lib/src/backend.dart`: picks `backend_native.dart` (FFI) or `web/backend_web.dart` + `web/wasm_runtime.dart` (`dart:js_interop` over `frustbite.wasm`); both expose the same `BackendAudio` surface.
   - `tool/build_wasm.dart`: builds `frustbite.wasm` (release, `wasm32-unknown-unknown`) and copies it to the given path.
   - `test/`: Dart tests; `test/fixtures/`: audio fixtures.
 - Root `pubspec.yaml`: pub workspace; `hooks.user_defines.frustbite.local_build: true` builds from source.
-- `docs/DECISIONS.md`: rulings R1-R27 (stage 1) and D-A..D-L (distribution v2) with status; `docs/ROADMAP.md`: stages 2-5 and open items. Add a decision there when you make one.
+- `docs/DECISIONS.md`: rulings R1-R27 (stage 1), D-A..D-L (distribution v2), E-A..E-H (editing) and W-A.. (encoding) with status; `docs/ROADMAP.md`: stages 2-5 and open items. Add a decision there when you make one.
 - `mise.toml`: optional task runner (`fmt`, `fmt:check`, `analyze`, `test`, `check`, `build:native`, `verify:native`, `stage`, `publish:check`) wrapping the commands below.
 
 ## Commands
@@ -87,7 +88,7 @@ dart tool/check_pubignore.dart ../../../frustbite-stage
 
 - Never edit generated files: `packages/frustbite/lib/src/bindings/bindings.dart`, `packages/frustbite/lib/src/enums.dart`, `native/include/frustbite.h`. Change the Rust source or `tool/generate_bindings.dart` and regenerate.
 - ABI bump: `FRUSTBITE_ABI_VERSION` in `native/src/ffi.rs` and `frustbiteAbiVersion` in `packages/frustbite/lib/src/abi.dart` must change together. Bump for any incompatible signature, layout or ID change.
-- Error code 7 is reserved for `EncodingError` (stage 3).
+- Error code 7 is `EncodingError`. Container 7 is `Caf`.
 - Pure Rust dependencies only; each must build for `wasm32-unknown-unknown`. Licenses: MIT, Apache-2.0, BSD, Zlib or MPL-2.0.
 - Codec Cargo features (`mp3`, `aac`, `alac`, `flac`, `vorbis`, `opus`, `wav`) stay in sync with `supportedFormats` in `lib/src/hook/local_build.dart`.
 - Code adapted from another project keeps a one-line notice (`Contains MIT-licensed third-party code; see THIRD_PARTY_LICENSES.md.`), and that project's license text goes in the "Adapted code" section of `native/tool/third_party_licenses.py`; regenerate both license files.
