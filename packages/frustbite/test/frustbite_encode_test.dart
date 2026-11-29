@@ -18,7 +18,58 @@ Frustbite reopen(Uint8List bytes) {
   return audio;
 }
 
+/// A 16-bit PCM WAV with [channels] channels of 0.1 s of a quiet tone.
+Uint8List multichannelWav(int channels) {
+  const rate = 8000;
+  const frames = 800;
+  final data = ByteData(frames * channels * 2);
+  for (var i = 0; i < frames * channels; i++) {
+    data.setInt16(i * 2, (i % 40) * 100 - 2000, Endian.little);
+  }
+  final header = ByteData(44);
+  void tag(int at, String text) {
+    for (var i = 0; i < 4; i++) {
+      header.setUint8(at + i, text.codeUnitAt(i));
+    }
+  }
+
+  tag(0, 'RIFF');
+  header.setUint32(4, 36 + data.lengthInBytes, Endian.little);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  header.setUint32(16, 16, Endian.little);
+  header.setUint16(20, 1, Endian.little);
+  header.setUint16(22, channels, Endian.little);
+  header.setUint32(24, rate, Endian.little);
+  header.setUint32(28, rate * channels * 2, Endian.little);
+  header.setUint16(32, channels * 2, Endian.little);
+  header.setUint16(34, 16, Endian.little);
+  tag(36, 'data');
+  header.setUint32(40, data.lengthInBytes, Endian.little);
+  return Uint8List.fromList([
+    ...header.buffer.asUint8List(),
+    ...data.buffer.asUint8List(),
+  ]);
+}
+
 void main() {
+  test('stereo Opus from more than two channels is unsupported', () {
+    final surround = reopen(multichannelWav(6));
+    expect(surround.info.channels, 6);
+    for (final output in [
+      AudioOutput.opusMusic(channels: 2),
+      AudioOutput.opusMusic(),
+    ]) {
+      expect(
+        () => surround.encode(output),
+        throwsA(isA<UnsupportedFormatException>()),
+      );
+    }
+    final voice = reopen(surround.encode(AudioOutput.opusVoice()));
+    expect(voice.info.channels, 1);
+    expect(voice.info.codec, AudioCodec.opus);
+  });
+
   test('flac round trip', () {
     final tone = open('tone.wav');
     final back = reopen(tone.encode(const AudioOutput.flac()));

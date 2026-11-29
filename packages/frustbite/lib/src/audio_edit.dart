@@ -235,7 +235,7 @@ final class AudioEdit {
   }
 
   static Uint8List _outputJson(AudioOutput output) =>
-      utf8.encode(jsonEncode(output.toJson()));
+      utf8.encode(jsonEncode(outputJson(output)));
 
   /// Runs the edit and encodes the result as a WAV file in [format], without
   /// creating an intermediate [Frustbite].

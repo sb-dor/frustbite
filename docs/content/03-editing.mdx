@@ -212,7 +212,7 @@ and VLC play it. On Apple, FLAC and Opus in CAF played through `AVAudioFile`,
 `AVAudioPlayer` and `AVPlayer` (what Flutter player packages use) on the iOS
 26.5 simulator. Opus in Ogg played through `AVPlayer`, but `AVAudioPlayer`
 rejected a stereo music file, and support on older iOS versions is not
-documented. Apple documents Opus in CAF since iOS 11.
+documented. Public sources put Opus in CAF at iOS 11 and later.
 
 Use CAF for a file an iPhone plays without extra apps, and Ogg everywhere
 else. frustbite reads both.

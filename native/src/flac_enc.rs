@@ -8,9 +8,13 @@ use crate::wav::quantize;
 ///
 /// Samples are quantized and clamped like integer WAV, so a FLAC read back at its depth is
 /// sample-exact. Fails with `InvalidParameter` for 0 or more than 8 channels, a zero sample
-/// rate, a level above 8 or a depth other than 16 or 24.
+/// rate (or one above 655 350 Hz), a level above 8 or a depth other than 16 or 24.
 pub fn encode_flac(pcm: &Decoded, level: u32, bits: u32) -> Result<Vec<u8>, Code> {
     if pcm.channels == 0 || pcm.channels > 8 || pcm.sample_rate == 0 || level > 8 {
+        return Err(Code::InvalidParameter);
+    }
+    // FLAC's STREAMINFO holds 20 bits of rate, and libflac-rs writes code 0 above 655 350 Hz.
+    if pcm.sample_rate > 655_350 {
         return Err(Code::InvalidParameter);
     }
     if bits != 16 && bits != 24 {
@@ -65,6 +69,18 @@ mod tests {
         let (back, frames) = reopen(&encode_flac(&pcm, 5, 16).unwrap());
         assert_eq!(frames, 10_000);
         assert_eq!(back.samples, expected(&pcm, 16));
+    }
+
+    #[test]
+    fn flac_sample_rate_limit() {
+        let ok = sine(2_000, 1, 655_350, 16);
+        let (back, _) = reopen(&encode_flac(&ok, 5, 16).unwrap());
+        assert_eq!(back.sample_rate, 655_350);
+        let too_high = sine(2_000, 1, 655_351, 16);
+        assert_eq!(
+            encode_flac(&too_high, 5, 16).err(),
+            Some(Code::InvalidParameter)
+        );
     }
 
     #[test]

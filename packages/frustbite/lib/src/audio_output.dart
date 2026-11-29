@@ -100,9 +100,6 @@ sealed class AudioOutput {
   /// The media type of the files this output writes: `audio/wav`,
   /// `audio/flac`, `audio/ogg` or `audio/x-caf`.
   String get mimeType;
-
-  /// The JSON the native encoder takes. Checks the settings. Not exported.
-  Map<String, Object?> toJson();
 }
 
 /// A WAV file; see [AudioOutput.wav].
@@ -118,9 +115,6 @@ final class WavOutput extends AudioOutput {
 
   @override
   String get mimeType => 'audio/wav';
-
-  @override
-  Map<String, Object?> toJson() => {'format': 'wav', 'sample': format.name};
 }
 
 /// A FLAC file; see [AudioOutput.flac].
@@ -140,19 +134,6 @@ final class FlacOutput extends AudioOutput {
 
   @override
   String get mimeType => 'audio/flac';
-
-  @override
-  Map<String, Object?> toJson() {
-    RangeError.checkValueInInterval(level, 0, 8, 'level');
-    return {
-      'format': 'flac',
-      'level': level,
-      'bits': switch (bitDepth) {
-        FlacBitDepth.bits16 => 16,
-        FlacBitDepth.bits24 => 24,
-      },
-    };
-  }
 }
 
 /// An Opus file; see [AudioOutput.opusVoice] and [AudioOutput.opusMusic].
@@ -196,26 +177,43 @@ final class OpusOutput extends AudioOutput {
     OpusContainer.ogg => 'audio/ogg',
     OpusContainer.caf => 'audio/x-caf',
   };
+}
 
-  @override
-  Map<String, Object?> toJson() {
-    RangeError.checkValueInInterval(bitrate, 6000, 510000, 'bitrate');
-    RangeError.checkValueInInterval(complexity, 0, 10, 'complexity');
-    final channels = this.channels;
-    if (channels != null) {
-      RangeError.checkValueInInterval(channels, 1, 2, 'channels');
-    }
+/// The JSON the native encoder takes for [output]. Checks the settings and
+/// throws [RangeError] when one is out of range. Not exported.
+Map<String, Object?> outputJson(AudioOutput output) => switch (output) {
+  WavOutput(:final format) => {'format': 'wav', 'sample': format.name},
+  FlacOutput(:final level, :final bitDepth) => () {
+    RangeError.checkValueInInterval(level, 0, 8, 'level');
     return {
-      'format': 'opus',
-      'application': switch (application) {
-        OpusApplication.voice => 'voip',
-        OpusApplication.music => 'audio',
+      'format': 'flac',
+      'level': level,
+      'bits': switch (bitDepth) {
+        FlacBitDepth.bits16 => 16,
+        FlacBitDepth.bits24 => 24,
       },
-      'channels': channels,
-      'bitrate': bitrate,
-      'container': container.name,
-      'complexity': complexity,
-      'vbr': vbr,
     };
+  }(),
+  OpusOutput() => _opusJson(output),
+};
+
+Map<String, Object?> _opusJson(OpusOutput output) {
+  RangeError.checkValueInInterval(output.bitrate, 6000, 510000, 'bitrate');
+  RangeError.checkValueInInterval(output.complexity, 0, 10, 'complexity');
+  final channels = output.channels;
+  if (channels != null) {
+    RangeError.checkValueInInterval(channels, 1, 2, 'channels');
   }
+  return {
+    'format': 'opus',
+    'application': switch (output.application) {
+      OpusApplication.voice => 'voip',
+      OpusApplication.music => 'audio',
+    },
+    'channels': channels,
+    'bitrate': output.bitrate,
+    'container': output.container.name,
+    'complexity': output.complexity,
+    'vbr': output.vbr,
+  };
 }

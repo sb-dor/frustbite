@@ -21,14 +21,15 @@ pub(crate) const RATE: u32 = 48_000;
 /// Encodes `pcm` as 20 ms Opus packets at 48 kHz.
 ///
 /// The target channel count is `settings.channels`, else 1 for voice and the source layout
-/// for music; more than two fails with `UnsupportedFormat`. The audio is resampled to 48 kHz,
+/// for music; more than two fails with `UnsupportedFormat`, and so does stereo from a source
+/// with more than two channels (mono mixes any source down). The audio is resampled to 48 kHz,
 /// then zero-padded at the end so the last packet is full and the pre-skip is covered.
 pub fn encode_opus_packets(mut pcm: Decoded, settings: &OpusSettings) -> Result<OpusPackets, Code> {
     let target = settings.channels.unwrap_or(match settings.application {
         OpusApplication::Voip => 1,
         OpusApplication::Audio => pcm.channels,
     });
-    if target == 0 || target > 2 {
+    if target == 0 || target > 2 || (target == 2 && pcm.channels > 2) {
         return Err(Code::UnsupportedFormat);
     }
     if pcm.channels == 0 || pcm.sample_rate == 0 {
@@ -159,7 +160,7 @@ mod tests {
         }
     }
 
-    /// A 100 Hz to 3 kHz logarithmic sweep with a slow amplitude envelope, speech-like.
+    /// A 100 Hz to 1 kHz logarithmic sweep with a slow amplitude envelope, speech-like.
     fn sweep(frames: usize, channels: u32) -> Decoded {
         let rate = 48_000.0f64;
         let secs = frames as f64 / rate;
@@ -311,6 +312,14 @@ mod tests {
         let pcm = || sine(4_800, 6, 48_000);
         assert_eq!(
             encode_opus(pcm(), &music()).err(),
+            Some(Code::UnsupportedFormat)
+        );
+        let stereo = OpusSettings {
+            channels: Some(2),
+            ..music()
+        };
+        assert_eq!(
+            encode_opus(pcm(), &stereo).err(),
             Some(Code::UnsupportedFormat)
         );
         let mono = OpusSettings {

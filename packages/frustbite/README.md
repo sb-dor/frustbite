@@ -396,7 +396,7 @@ simulator with frustbite's own files, FLAC and Opus in CAF played through
 `AVAudioFile`, `AVAudioPlayer` and `AVPlayer` (the player that Flutter player
 packages use). Opus in Ogg played through `AVPlayer`, but `AVAudioPlayer`
 rejected a stereo music file, and support on older iOS versions is not
-documented. Apple documents Opus in CAF since iOS 11.
+documented. Public sources put Opus in CAF at iOS 11 and later.
 
 So: use CAF for a file that an iPhone plays without extra apps, and Ogg
 everywhere else. frustbite reads both.

@@ -10,7 +10,8 @@ so an older native library is refused. Each library grows by about 0.4 MB.
   `AudioOutput.opusVoice({bitrate, container, complexity, vbr})` and
   `AudioOutput.opusMusic({bitrate, channels, container, complexity, vbr})`,
   with `fileExtension` and `mimeType`. New enums `FlacBitDepth` and
-  `OpusContainer` (`ogg`, `caf`). Settings out of range throw `ArgumentError`
+  `OpusContainer` (`ogg`, `caf`), `OpusApplication` and the output classes
+  `WavOutput`, `FlacOutput` and `OpusOutput`. Settings out of range throw `ArgumentError`
   when `encode` or `saveAs` is called.
 - FLAC: levels 0 to 8 (default 5), 16 or 24 bit, up to 8 channels. Opus: voice
   is mono at 24 kbps in speech mode; music keeps the source's channels (up to

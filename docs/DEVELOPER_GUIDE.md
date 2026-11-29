@@ -40,7 +40,7 @@ of the project on its own, then ready-made recipes for typical tasks.
 frustbite is a Dart package that reads and edits audio files. It
 reads file information, tags, cover art, the waveform and "raw" audio
 (PCM). It can trim, join, mix, apply fades,
-normalize, change the sample rate and save the result as WAV. All the heavy work
+normalize, change the sample rate and save the result as WAV, FLAC or Opus. All the heavy work
 (parsing formats, decoding and editing) is written in **Rust**, because
 it is much faster than pure Dart.
 
@@ -842,7 +842,7 @@ A failing encoder gives error code 7 (`EncodingException`). Decisions W-A…W-H.
 `packages/showcase/` is a Flutter app that is not published
 (`publish_to: none`). You can really use it for your own files: open a
 file, look at the information, tags, cover art and waveform, edit it,
-listen to it and save it as WAV. It also shows the editing API.
+listen to it and save it as WAV, FLAC or Opus. It also shows the editing API.
 
 | File | What is inside |
 |---|---|

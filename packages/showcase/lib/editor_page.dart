@@ -33,7 +33,7 @@ String formatTime(Duration d) {
 }
 
 /// Edits [source] with frustbite's pipeline, plays the source and the result,
-/// and saves the result as WAV. [source] stays owned by the caller.
+/// and saves the result as WAV, FLAC or Opus. [source] stays owned by the caller.
 class EditorPage extends StatefulWidget {
   const EditorPage({
     super.key,
