@@ -1,3 +1,57 @@
+## 0.2.0 (unreleased)
+
+Tag writing. The native libraries change: the ABI version is now 4, so an
+older native library is refused.
+
+- New `tags` and `cover` arguments on `encode`, `encodeAsync`, `saveAs` and
+  `saveAsAsync` (on `Frustbite` and `AudioEdit`). The file gets exactly what
+  is passed; nothing is copied from the source on its own
+  (`tags: audio.tags, cover: audio.cover` keeps them).
+- New `Frustbite.writeTags(bytes, tags, {cover, removeCover, format})` and
+  `writeTagsAsync`: the bytes of a whole audio file with new tags, on every
+  platform, the web included.
+- New `Frustbite.writeTagsToFile(path, tags, {to, inPlace, cover,
+  removeCover, format})` and `writeTagsToFileAsync`: into a new file (`to:`)
+  or into the file itself (`inPlace: true`), exactly one of the two. The
+  result is written to a temporary file next to the destination and renamed
+  over it, so an error leaves the destination as it was. Symlinks are
+  followed; a read-only destination throws `FrustbiteIoException` and is left
+  alone. On the web it throws `UnsupportedError`.
+- The 11 fields are written exactly as given, so a null field is removed. A
+  field equal to what `tags` reads from the file is left as it is (a second
+  genre, a full date stay), and so are the items outside the 11 fields
+  (lyrics, custom keys, comments with a description such as `iTunSMPB`) and
+  the audio. `cover` replaces the front cover and keeps other pictures,
+  `removeCover: true` removes every picture, and neither keeps them.
+- Formats: MP3 and AAC (ID3v2.4), MP4/M4A (`ilst`, `covr`), FLAC (Vorbis
+  comments, `PICTURE`), Ogg Opus and Vorbis (Vorbis comments,
+  `METADATA_BLOCK_PICTURE`), WAV (ID3v2 and RIFF `INFO`, both always
+  written; a missing one is created) and Opus in CAF (the `info` chunk, which
+  Apple reads; no cover). Every tag already in a file gets the new values,
+  except an ID3v2 tag in a FLAC file, which lofty leaves as it is.
+  Matroska/WebM throws `UnsupportedFormatException`.
+- Invalid tags throw `ArgumentError` before any native call: a string with
+  U+0000 (blank strings count as null), `year` outside 1 to 9999, a track or
+  disc number or total outside 1 to 65535, an empty cover or one whose MIME
+  type is neither `image/...` nor `application/octet-stream`, or both `cover`
+  and `removeCover`. Tags and a cover read from a file always pass.
+- New `AudioTags.copyWith`, `==` and `hashCode`.
+- Tags of Opus in CAF are now read (the `info` chunk). Track and disc numbers
+  of 0 now read as null, as a year of 0 already did; so do a year above 9999
+  and a track or disc number or total above 65535. `comment` is now the first
+  comment without a description (an ID3v2 `iTunSMPB` comment is no longer
+  reported). Covers in WebP and TIFF now report `image/webp` and
+  `image/tiff`.
+- Native: new exports `frustbite_write_tags` (also in wasm) and
+  `frustbite_write_tags_file` (native only): 19 exports, ABI version 4. No new
+  Cargo features, dependencies or error codes.
+- Known limits: `writeTagsToFile` rewrites MP3, AAC and FLAC in the file, but
+  reads MP4/M4A, WAV, Ogg and CAF into memory whole. An open `Frustbite`
+  keeps returning the tags it read; open a new one after a write. An MP3
+  with other data before its first frame and no ID3 tag needs
+  `format: AudioContainer.mp3`.
+- The showcase saves with the source's tags and cover.
+
 ## 0.1.0
 
 FLAC and Opus encoding. The native libraries change: the ABI version is now 3,

@@ -194,6 +194,7 @@ void main() {
       'notags.wav',
       'click.wav',
       'silence.flac',
+      'tone.flac',
     ]) {
       fixtures[name] = await fixture(name);
     }
@@ -652,6 +653,120 @@ void main() {
         expect(
           () => tone.edit().resample(0),
           throwsA(isA<InvalidParameterException>()),
+        );
+      });
+    });
+
+    group('tag writing', () {
+      const written = AudioTags(
+        title: 'Привет 🎵',
+        artist: 'Artist',
+        album: 'Album',
+        albumArtist: 'Album Artist',
+        genre: 'Genre',
+        comment: 'Comment',
+        year: 2026,
+        track: 3,
+        trackTotal: 12,
+        disc: 1,
+        discTotal: 2,
+      );
+
+      Frustbite reopen(Uint8List bytes) {
+        final audio = Frustbite.fromMemory(bytes);
+        addTearDown(audio.dispose);
+        return audio;
+      }
+
+      test(
+        'writeTags and writeTagsAsync round-trip on FLAC and our CAF',
+        () async {
+          final cover = open('tone.mp3').cover!;
+          final caf = open(
+            'tone.wav',
+          ).encode(AudioOutput.opusVoice(container: OpusContainer.caf));
+          for (final (bytes, keepsCover) in [
+            (fixtures['tone.flac']!, true),
+            (caf, false),
+          ]) {
+            final sync = Frustbite.writeTags(bytes, written, cover: cover);
+            final async = await Frustbite.writeTagsAsync(
+              bytes,
+              written,
+              cover: cover,
+            );
+            expect(async, sync);
+            final audio = reopen(sync);
+            expect(audio.tags, written);
+            if (keepsCover) {
+              expect(audio.cover!.data, cover.data);
+              expect(audio.cover!.mimeType, cover.mimeType);
+            } else {
+              expect(audio.cover, isNull);
+            }
+            expect(audio.decode().samples, reopen(bytes).decode().samples);
+          }
+          final removed = reopen(
+            Frustbite.writeTags(
+              fixtures['tone.flac']!,
+              written,
+              removeCover: true,
+            ),
+          );
+          expect(removed.cover, isNull);
+        },
+      );
+
+      test('errors keep their type', () async {
+        expect(
+          () => Frustbite.writeTags(fixtures['tone.webm']!, written),
+          throwsA(isA<UnsupportedFormatException>()),
+        );
+        await expectLater(
+          Frustbite.writeTagsAsync(fixtures['tone.webm']!, written),
+          throwsA(isA<UnsupportedFormatException>()),
+        );
+        expect(
+          () => Frustbite.writeTags(
+            fixtures['corrupt.bin']!,
+            const AudioTags(year: 0),
+          ),
+          throwsArgumentError,
+        );
+      });
+
+      test('writeTagsToFile is unsupported', () async {
+        expect(
+          () => Frustbite.writeTagsToFile('a.mp3', written, inPlace: true),
+          throwsUnsupportedError,
+        );
+        await expectLater(
+          Frustbite.writeTagsToFileAsync('a.mp3', written, to: 'b.mp3'),
+          throwsUnsupportedError,
+        );
+      });
+
+      test('encode with tags', () async {
+        final tone = open('tone.wav');
+        final flac = reopen(
+          tone.encode(const AudioOutput.flac(), tags: written),
+        );
+        expect(flac.tags, written);
+        final ogg = reopen(
+          await tone.edit().toMono().encodeAsync(
+            AudioOutput.opusVoice(),
+            tags: written,
+          ),
+        );
+        expect(ogg.tags, written);
+        expect(
+          tone.encode(const AudioOutput.wav()),
+          tone.encode(const AudioOutput.wav(), tags: null, cover: null),
+        );
+        expect(
+          () =>
+              tone.saveAs('out.flac', const AudioOutput.flac(), tags: written),
+          throwsUnsupportedError,
         );
       });
     });

@@ -40,7 +40,8 @@ frustbite целиком: что делает Rust-ядро, как Dart его 
 frustbite — это Dart-пакет, который читает и редактирует аудиофайлы. Он
 читает информацию о файле, теги, обложку, волну (waveform) и «сырой» звук
 (PCM). Он умеет обрезать, склеивать, микшировать, делать фейды,
-нормализовать, менять частоту и сохранять результат в WAV, FLAC или Opus. Вся тяжёлая работа
+нормализовать, менять частоту и сохранять результат в WAV, FLAC или Opus, а ещё
+записывать теги и обложку — и в файлы, которые сохраняет сам, и в уже готовые. Вся тяжёлая работа
 (разбор форматов, декодирование и редактирование) написана на **Rust**, потому
 что это гораздо быстрее чистого Dart.
 
@@ -51,8 +52,8 @@ frustbite — это Dart-пакет, который читает и редак�
   `just_audio`, `media_kit`) и отдают ему байты из `toWav()`. Так на iOS
   играют даже Opus и Vorbis, которые система сама не умеет;
 - не записывает звук с микрофона;
-- не пишет MP3 и AAC, а также теги: на выходе WAV, FLAC или Opus. Почему так и
-  что дальше — в разделе 1.2;
+- не пишет MP3 и AAC: на выходе WAV, FLAC или Opus (теги готовых файлов MP3 и
+  AAC менять можно). Почему так и что дальше — в разделе 1.2;
 - не открывает URL: файл нужно сначала скачать самому.
 
 Сам пакет не зависит от других Dart-пакетов, и так должно остаться. Свой
@@ -81,7 +82,8 @@ frustbite — это Dart-пакет, который читает и редак�
                                                │  │
 ┌──────────────────────────────────────────────▼──▼──────────────────────────────┐
 │ Rust-ядро  native/  →  libfrustbite.dylib / .so / frustbite.dll / .wasm        │
-│   ffi.rs  →  probe, decode, waveform, tags, edit, wav, silence, encode (.rs)   │
+│   ffi.rs  →  probe, decode, waveform, tags, edit, wav, silence, encode,        │
+│              tag_write, caf_tags (.rs)                                         │
 │                 │                                                              │
 │                 └── библиотеки: symphonia, opus-pure, libflac-rs, lofty, rubato│
 └────────────────────────────────────────────────────────────────────────────────┘
@@ -238,6 +240,12 @@ W-A…W-H в `docs/DECISIONS.md`): `libflac-rs` для FLAC (BSD-3) и `opus-pur
 AudioToolbox, Android MediaCodec, Windows Media Foundation), но на Linux такого
 нет, и «одинаково везде» уже не получится. Пока приложение может взять WAV из
 frustbite и сжать его системным кодером или другим пакетом.
+
+**Теги (вторая половина этапа 3; решения T-A…T-K).** frustbite записывает теги
+без перекодирования: в файлы, которые сохраняет, и в уже готовые файлы MP3, AAC,
+MP4/M4A, FLAC, Ogg, WAV и Opus CAF. Кодер для этого вообще не нужен, нужны
+только форматы тегов, а их уже умеет писать `lofty`; чанк `info` в CAF —
+наш собственный код. Как это устроено — в разделе 8.1.
 
 ---
 
@@ -402,7 +410,7 @@ pub unsafe extern "C" fn frustbite_abi_version() -> u32 { ... }
 4. **Буферы, которые выделил Rust, освобождает тоже Rust**, через
    `frustbite_free_f32(ptr, len)` или `frustbite_free_bytes(ptr, len)`. Длина
    передаётся та же, что вернулась.
-5. **Версия ABI.** `frustbite_abi_version()` возвращает число (сейчас `3`). Dart
+5. **Версия ABI.** `frustbite_abi_version()` возвращает число (сейчас `4`). Dart
    сверяет его со своим `frustbiteAbiVersion` в `lib/src/abi.dart`. Если числа не
    совпали, бинарник не от этой версии пакета, и Dart бросает `StateError`.
 
@@ -425,6 +433,8 @@ pub unsafe extern "C" fn frustbite_abi_version() -> u32 { ... }
 | `frustbite_render(audio, sources, sources_len, ops, ops_len, out)` | применить шаги редактирования (JSON) и вернуть новый handle |
 | `frustbite_render_wav(audio, sources, sources_len, ops, ops_len, format, …)` | то же, но вернуть байты WAV |
 | `frustbite_render_encoded(audio, sources, sources_len, ops, ops_len, output, output_len, …)` | то же, но вернуть байты файла WAV, FLAC или Opus; `output` — настройки в JSON |
+| `frustbite_write_tags(src, src_len, request, request_len, cover, cover_len, out, out_len)` | вернуть байты целого аудиофайла с новыми тегами; `request` — JSON, `cover` — байты картинки |
+| `frustbite_write_tags_file(src_path, dst_path, request, request_len, cover, cover_len)` | то же для файла, атомарно записанного в `dst_path` (может совпадать с `src_path`); нет в wasm |
 | `frustbite_detect_silence(audio, threshold_db, min_duration_ms, out, out_len)` | найти паузы (пары начало/конец в микросекундах) |
 | `frustbite_free_u64(ptr, len)` | освободить буфер `u64` (результат `detect_silence`) |
 | `frustbite_alloc` / `frustbite_dealloc` | только wasm: выделение памяти для веба |
@@ -474,7 +484,7 @@ external int frustbite_abi_version();
 | входные байты для `open_memory` | Dart (`calloc`/`arena`) | Dart | автоматически в `ffi.using` |
 | handle `FrustbiteAudio*` | Rust (`Box::into_raw`) | Rust | `frustbite_free`: явно в `dispose()` или финализатором |
 | буфер PCM/волны | Rust | Rust | `frustbite_free_f32` сразу после копирования в Dart |
-| JSON тегов, обложка, MIME | Rust | Rust | `frustbite_free_bytes` сразу после копирования |
+| JSON тегов, обложка, MIME, байты файла с новыми тегами | Rust | Rust | `frustbite_free_bytes` сразу после копирования |
 
 Схема, которую Dart-код повторяет всегда одинаково:
 
@@ -698,7 +708,7 @@ frustbite/
 | `opus.rs` | декодер Opus на базе `opus-pure`, разбор заголовка OpusHead, pre-skip |
 | `decode.rs` | `PacketDecoder`: цикл «пакет → декодер → float-отсчёты», пропуск битых пакетов (не больше 64 подряд) |
 | `waveform.rs` | потоковая волна: блоки по 256 кадров → корзины (peak/rms), память не растёт с длиной файла |
-| `tags.rs` | теги и обложка через `lofty`, результат в JSON |
+| `tags.rs` | теги и обложка через `lofty` (CAF — через `caf_tags.rs`), результат в JSON |
 | `edit.rs` | **редактирование** (этап 2): список операций `Op` из JSON, `render()` применяет их по порядку к декодированному PCM; ресэмплинг через `rubato` |
 | `wav.rs` | запись WAV (16 бит, 24 бита, float32) вручную, без зависимостей |
 | `encode.rs` | **кодирование** (этап 3): разбирает настройки выхода (JSON) и отдаёт PCM нужному кодеру; стоит за `frustbite_render_encoded` |
@@ -706,6 +716,8 @@ frustbite/
 | `opus_enc.rs` | кодер Opus на `opus-pure`: ресэмплинг в 48 кГц, моно или стерео, Ogg через писатель `opus-pure`, CAF через `caf.rs` |
 | `caf.rs` | Opus в CAF: пишет раскладку, которую пишет `afconvert` от Apple (и которая играет на iOS), и читает её обратно |
 | `caf_view.rs` | обрезанный Opus CAF, CAF с неизвестным размером `data` (-1) или с длиной больше, чем помещается в пакетах, отдаётся CAF-демуксеру symphonia как согласованный файл: новый заголовок для пакетов, которые реально есть, и за ним исходные байты звука |
+| `tag_write.rs` | **запись тегов** (этап 3): разбирает JSON запроса, пишет 11 полей и обложку через `lofty` во все теги файла (создаёт основной, а для WAV ещё и RIFF `INFO`), CAF отдаёт в `caf_tags.rs`; файловая форма копирует во временный файл, меняет теги, делает sync и переименовывает его поверх назначения; стоит за `frustbite_write_tags` и `frustbite_write_tags_file` |
+| `caf_tags.rs` | чанк `info` в CAF (feature `opus`): читает теги Opus CAF и пишет их, заменяя первый чанк `info` или вставляя новый перед `data` и сохраняя чужие ключи |
 | `silence.rs` | потоковый поиск тишины `detect_silence` (не держит весь звук в памяти) |
 | `wasm_alloc.rs` | только для wasm: `frustbite_alloc`/`frustbite_dealloc` |
 
@@ -716,7 +728,7 @@ frustbite/
 - **opus-pure** — декодер Opus (symphonia его не умеет) и кодер Opus. Почему
   выбран он, написано в `native/RESEARCH.md`;
 - **libflac-rs** — кодер FLAC (BSD-3, feature `flac`);
-- **lofty** — теги (ID3, Vorbis comments, MP4) и обложки;
+- **lofty** — чтение и запись тегов (ID3, Vorbis comments, MP4, RIFF INFO) и обложек;
 - **serde_json** — отдаёт теги в Dart как JSON и читает список операций
   редактирования;
 - **rubato** — смена частоты дискретизации (FFT-ресэмплер, `resample`).
@@ -746,7 +758,7 @@ pub struct FrustbiteAudio {
 
 | Файл | Что внутри |
 |---|---|
-| `frustbite_base.dart` | **класс `Frustbite`**: `fromFile`, `fromMemory`, `info`, `tags`, `cover`, `waveform`, `decode`, `edit`, `concat`, `toWav`, `saveWav`, `detectSilence`, `*Async`, `dispose`, счётчик `_busy` |
+| `frustbite_base.dart` | **класс `Frustbite`**: `fromFile`, `fromMemory`, `info`, `tags`, `cover`, `waveform`, `decode`, `edit`, `concat`, `toWav`, `saveWav`, `encode`, `saveAs`, `detectSilence`, статические `writeTags` и `writeTagsToFile`, `*Async`, `dispose`, счётчик `_busy` |
 | `audio_edit.dart` | `AudioEdit` (часть `frustbite_base.dart` через `part`): копит операции, кодирует их в JSON и одним вызовом `frustbite_render` / `frustbite_render_wav` / `frustbite_render_encoded` получает результат |
 | `audio_output.dart` | `AudioOutput` (`wav`, `flac`, `opusVoice`, `opusMusic`) с `FlacBitDepth`, `OpusContainer`; проверяет настройки и превращает их в JSON для `encode` и `saveAs` |
 | `silence_range.dart` | `SilenceRange` — результат `detectSilence` |
@@ -756,9 +768,9 @@ pub struct FrustbiteAudio {
 | `bindings/bindings.dart` | **сгенерировано**: `@Native`-объявления функций |
 | `enums.dart` | **сгенерировано**: `FrustbiteErrorCode`, `FrustbiteContainer`, `FrustbiteCodec`, `FrustbiteWaveformMode` |
 | `audio_enums.dart` | публичные `AudioCodec`, `AudioContainer`, `WaveformMode` и перевод в «проводные» числа |
-| `audio_info.dart`, `audio_tags.dart`, `audio_pcm.dart`, `waveform.dart` | классы результатов |
+| `audio_info.dart`, `audio_tags.dart`, `audio_pcm.dart`, `waveform.dart` | классы результатов; в `audio_tags.dart` ещё `AudioTags.copyWith`, сборка и проверка JSON-запроса записи тегов |
 | `frustbite_exception.dart` | `FrustbiteException` и наследники, `checkError(code)` |
-| `abi.dart` | `frustbiteAbiVersion = 3` и проверка |
+| `abi.dart` | `frustbiteAbiVersion = 4` и проверка |
 | `hook/*.dart` | код build hook (раздел 5) |
 
 Пример использования:
@@ -840,10 +852,61 @@ song.dispose();
 - **Ограничения:** пустой FLAC (0 кадров) frustbite заново не откроет (предел
   symphonia, сам файл верный); пустой источник в CAF на Apple декодируется в
   648 кадров тишины (frustbite читает 0); всё кодируется в памяти (потоки —
-  этап 4); теги не пишутся.
+  этап 4).
 - **Размер:** каждая нативная библиотека растёт примерно на 0,4 МБ. Новых имён
   Cargo features нет: `flac` дополнительно тянет `libflac-rs`, `opus`
   включает кодер и CAF.
+
+**Запись тегов (этап 3).** `encode` и `saveAs` (и формы `*Async`) принимают
+`tags:` и `cover:`; файл получает ровно их, из источника ничего не копируется.
+Теги готовых файлов меняют `Frustbite.writeTags(bytes, tags)` (байты на входе,
+байты на выходе, работает и на вебе) и `Frustbite.writeTagsToFile(path, tags,
+to: other)` или `inPlace: true`:
+
+```dart
+final song = Frustbite.fromFile('song.mp3');
+song.saveAs('song.flac', const AudioOutput.flac(), tags: song.tags, cover: song.cover);
+Frustbite.writeTagsToFile('song.mp3', song.tags.copyWith(artist: 'Someone'), inPlace: true);
+song.dispose(); // `song` всё ещё показывает старые теги: новые увидит новый Frustbite
+```
+
+Что происходит внутри:
+
+1. `audio_tags.dart` проверяет значения (строка с U+0000, год вне 1–9999, номер
+   трека или диска вне 1–65535, неподходящий тип обложки — `ArgumentError` ещё
+   до вызова натива) и собирает JSON вроде
+   `{"tags":{"title":"…","year":2024,…},"cover":"keep","coverMime":null,"format":null}`.
+   Обложка — `"keep"`, `"set"` (картинка идёт отдельным буфером) или `"remove"`.
+2. `frustbite_write_tags` (`tag_write.rs`) смотрит на первые байты: CAF уходит в
+   `caf_tags.rs`, известная сигнатура или тег ID3 — в `lofty`, всё остальное —
+   `UnsupportedFormat` (иначе lofty стал бы искать синхрослово MP3 и записал бы
+   ID3 в файл WebM). lofty пишет 11 полей во все теги файла, создаёт основной
+   тег, если его нет (для WAV — и ID3v2, и RIFF INFO), и сохраняет в
+   `Cursor<Vec<u8>>`. Поле со значением null удаляется. Поле, значение которого
+   совпадает с тем, что чтение берёт из этого тега (`tags::fields_of`), не
+   трогается вместе со всеми своими элементами (второй жанр, полная дата);
+   остальное, включая комментарии с описанием (`iTunSMPB`), остаётся.
+3. `frustbite_write_tags_file` делает то же на диске: создаёт
+   `.<имя>.frustbite-<hex>.tmp` (на unix с правами 0600) рядом с файлом
+   назначения, копирует туда источник, даёт lofty поменять его на месте,
+   делает sync, даёт ему права источника и переименовывает поверх назначения.
+   При ошибке временный файл удаляется, а оригинал не тронут. Симлинки
+   разрешаются, файл назначения только для чтения — `IoError`. Новый файл
+   принадлежит пользователю, который пишет (владелец и группа не сохраняются).
+4. Теги при сохранении — это просто кодирование, а затем `frustbite_write_tags`
+   над результатом, в Dart.
+
+- **Форматы:** MP3 и AAC получают ID3v2.4, MP4/M4A — `ilst` и `covr`, FLAC и
+  Ogg — Vorbis comments с картинкой, WAV — ID3v2 и RIFF INFO, Opus в CAF — чанк
+  `info` с ключами Apple (Apple его читает: `afinfo -i`, это проверяет
+  `test/apple_tags_test.dart`). Обложки в CAF нет. В Matroska/WebM писать
+  нельзя (`UnsupportedFormat`).
+- **Память:** lofty двигает данные шагами по 64 КБ для MP3, AAC и FLAC, но
+  MP4/M4A, WAV и Ogg читает в память целиком; ограниченная память для них
+  оставлена на этап 4.
+- **ABI 4, 19 экспортов.** `frustbite_write_tags` есть и в wasm,
+  `frustbite_write_tags_file` — только в нативе. Новых кодов ошибок, Cargo
+  features и зависимостей нет. Решения T-A…T-K.
 
 ### 8.2. Showcase: приложение-демо с редактором
 
@@ -874,8 +937,9 @@ song.dispose();
 4. **Воспроизведение** исходника и результата идёт через байты `toWavAsync()`,
    поэтому на iOS играют и Opus/Vorbis.
 5. **Save** берёт формат из списка (WAV 16 бит, 24 бита или float; FLAC;
-   Opus голос или музыка, в Ogg или CAF), вызывает `encodeAsync(output)` и
-   сохраняет `<имя>-edited.<расш.>` (`output.fileExtension`) через
+   Opus голос или музыка, в Ogg или CAF), вызывает
+   `encodeAsync(output, tags: source.tags, cover: source.cover)` (поэтому в
+   файле остаются теги и обложка источника) и сохраняет `<имя>-edited.<расш.>` (`output.fileExtension`) через
    `FilePicker.saveFile` (работает и на вебе).
 6. **Время жизни.** Редактор освобождает свои результаты и плеер, а исходный
    `Frustbite` принадлежит главному экрану. Если экран закрыли, пока шёл
@@ -988,7 +1052,7 @@ tool/verify_native.sh /tmp/out/macos_arm64/libfrustbite.dylib macos_arm64
 
 Скрипт проверяет:
 
-- экспортируется ровно 17 функций, все с префиксом `frustbite_`;
+- экспортируется ровно 19 функций, все с префиксом `frustbite_`;
 - на Android выравнивание 16 КБ;
 - на Linux glibc не новее 2.17 и нет лишних зависимостей;
 - на Apple правильный install name и минимальная ОС;
@@ -1244,10 +1308,11 @@ pub.dev могли бы попасть исходники, не совпадаю
 
 В этом репозитории:
 
-- `docs/DECISIONS.md` — **почему** сделано именно так (все решения R1–R27, D-A…D-L, E-A…E-H);
-- `docs/ROADMAP.md` — что сделано (чтение, распространение, редактирование) и
-  что дальше: сжатые кодеры, запись тегов, потоковая обработка, CLI и
-  отдельный пакет-плеер;
+- `docs/DECISIONS.md` — **почему** сделано именно так (все решения R1–R27, D-A…D-L, E-A…E-H,
+  W-A…W-H, T-A…T-K);
+- `docs/ROADMAP.md` — что сделано (чтение, распространение, редактирование,
+  кодирование, запись тегов, публикация) и что дальше: потоковая обработка, CLI
+  и отдельный пакет-плеер;
 - `AGENTS.md`, `CONTRIBUTING.md` — правила и команды;
 - `native/RESEARCH.md` — выбор opus-декодера;
 - `docs/superpowers/specs/` и `docs/superpowers/plans/` — исходный дизайн и планы.

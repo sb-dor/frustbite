@@ -200,23 +200,206 @@ final class Frustbite {
   }
 
   /// Encodes the whole audio in [output]'s format (WAV, FLAC or Opus): a
-  /// converter from any supported format. Heavy for long files. See
-  /// [AudioEdit.encode] for the errors.
-  Uint8List encode(AudioOutput output) => edit().encode(output);
+  /// converter from any supported format. Heavy for long files.
+  ///
+  /// The file gets exactly [tags] and [cover]; null means none. Tags are not
+  /// copied from this source: to keep them, pass them on.
+  ///
+  /// ```dart
+  /// final flac = song.encode(
+  ///   const AudioOutput.flac(),
+  ///   tags: song.tags,
+  ///   cover: song.cover,
+  /// );
+  /// ```
+  ///
+  /// See [AudioEdit.encode] for the errors.
+  Uint8List encode(AudioOutput output, {AudioTags? tags, AudioCover? cover}) =>
+      edit().encode(output, tags: tags, cover: cover);
 
   /// Like [encode], on a background isolate (on web: in a later event-loop
   /// turn).
-  Future<Uint8List> encodeAsync(AudioOutput output) =>
-      edit().encodeAsync(output);
+  Future<Uint8List> encodeAsync(
+    AudioOutput output, {
+    AudioTags? tags,
+    AudioCover? cover,
+  }) => edit().encodeAsync(output, tags: tags, cover: cover);
 
-  /// Writes the whole audio to [path] in [output]'s format. Throws
-  /// [FrustbiteIoException] when the file cannot be written. On web it throws
-  /// [UnsupportedError]; use [encode].
-  void saveAs(String path, AudioOutput output) => edit().saveAs(path, output);
+  /// Writes the whole audio to [path] in [output]'s format, with [tags] and
+  /// [cover] as for [encode]. Throws [FrustbiteIoException] when the file
+  /// cannot be written. On web it throws [UnsupportedError]; use [encode].
+  void saveAs(
+    String path,
+    AudioOutput output, {
+    AudioTags? tags,
+    AudioCover? cover,
+  }) => edit().saveAs(path, output, tags: tags, cover: cover);
 
   /// Like [saveAs], encoding on a background isolate.
-  Future<void> saveAsAsync(String path, AudioOutput output) =>
-      edit().saveAsAsync(path, output);
+  Future<void> saveAsAsync(
+    String path,
+    AudioOutput output, {
+    AudioTags? tags,
+    AudioCover? cover,
+  }) => edit().saveAsAsync(path, output, tags: tags, cover: cover);
+
+  /// Returns [bytes] (a whole audio file) with its tags rewritten: the 11
+  /// fields of [tags] are written exactly as given, so a null field is
+  /// removed. A field equal to what reading the file reports is left as it
+  /// is (with its extra values or full date), and so is every item outside
+  /// the 11 fields. Read, [AudioTags.copyWith], write:
+  ///
+  /// ```dart
+  /// final fixed = Frustbite.writeTags(
+  ///   bytes,
+  ///   audio.tags.copyWith(artist: 'Someone'),
+  /// );
+  /// ```
+  ///
+  /// [cover] replaces the front cover (other pictures stay); `removeCover:
+  /// true` removes every picture; with neither the pictures are kept. Opus in
+  /// CAF stores no cover, so there both are no-ops. [format] is the same
+  /// optional container hint [Frustbite.fromMemory] takes. The decoded audio
+  /// is unchanged.
+  ///
+  /// Throws [ArgumentError], before any native call, when both [cover] and
+  /// [removeCover] are given, a string contains U+0000 (an empty or
+  /// whitespace-only string counts as null), `year` is outside 1..9999,
+  /// `track`, `trackTotal`, `disc` or `discTotal` is outside 1..65535, or the
+  /// cover is empty or its MIME type is neither `image/...` nor
+  /// `application/octet-stream` (tags and cover read from a file always pass).
+  /// Throws [UnsupportedFormatException] for Matroska/WebM and
+  /// unknown data, [DecodingException] when [bytes] is empty or cannot be
+  /// parsed, and [EncodingException] when the tags cannot be written.
+  static Uint8List writeTags(
+    Uint8List bytes,
+    AudioTags tags, {
+    AudioCover? cover,
+    bool removeCover = false,
+    AudioContainer? format,
+  }) {
+    final request = tagsRequestJson(
+      tags,
+      cover: cover,
+      removeCover: removeCover,
+      format: format,
+    );
+    _checkTagInput(bytes);
+    return BackendAudio.writeTags(bytes, request, cover?.data);
+  }
+
+  /// Like [writeTags], on a background isolate (on web: in a later event-loop
+  /// turn).
+  static Future<Uint8List> writeTagsAsync(
+    Uint8List bytes,
+    AudioTags tags, {
+    AudioCover? cover,
+    bool removeCover = false,
+    AudioContainer? format,
+  }) async {
+    final request = tagsRequestJson(
+      tags,
+      cover: cover,
+      removeCover: removeCover,
+      format: format,
+    );
+    _checkTagInput(bytes);
+    return BackendAudio.writeTagsAsync(bytes, request, cover?.data);
+  }
+
+  static void _checkTagInput(Uint8List bytes) {
+    if (bytes.isEmpty) {
+      throw frustbiteError(
+        FrustbiteErrorCode.decodingError,
+        'input buffer is empty',
+      );
+    }
+  }
+
+  /// Rewrites the tags of the file at [path], as [writeTags] does, into the
+  /// new file [to] or, with `inPlace: true`, into [path] itself. Exactly one
+  /// of the two is needed; [to] naming [path] itself is an [ArgumentError]
+  /// (use `inPlace: true`). The comparison is by normalised absolute path
+  /// only: a symlink or a different letter case naming [path] is not
+  /// detected, and the write then happens in place, atomically. An existing
+  /// file at [to] is replaced, as [saveAs] does.
+  ///
+  /// The result appears all at once: a temporary file is written next to
+  /// the destination and renamed over it, so on an error the destination is
+  /// left as it was. MP4, WAV, Ogg and CAF files are read into memory whole
+  /// to be rewritten; other formats are rewritten in the file.
+  ///
+  /// Open [Frustbite] objects are not refreshed: one opened on the file
+  /// before still returns the old [tags] and [cover] (its audio is unchanged,
+  /// so decoding stays correct). Open a new one to see the new tags.
+  ///
+  /// Throws as [writeTags] does (an empty file is unknown data:
+  /// [UnsupportedFormatException]), [InvalidPathException] when [path] or
+  /// [to] is empty, and [FrustbiteIoException] when a file cannot be read or
+  /// written (a missing file or folder, a read-only destination). On web it
+  /// throws [UnsupportedError]; use [writeTags].
+  static void writeTagsToFile(
+    String path,
+    AudioTags tags, {
+    String? to,
+    bool inPlace = false,
+    AudioCover? cover,
+    bool removeCover = false,
+    AudioContainer? format,
+  }) {
+    final request = tagsRequestJson(
+      tags,
+      cover: cover,
+      removeCover: removeCover,
+      format: format,
+    );
+    final dst = _tagsDestination(path, to, inPlace);
+    BackendAudio.writeTagsFile(path, dst, request, cover?.data);
+  }
+
+  /// Like [writeTagsToFile], on a background isolate.
+  static Future<void> writeTagsToFileAsync(
+    String path,
+    AudioTags tags, {
+    String? to,
+    bool inPlace = false,
+    AudioCover? cover,
+    bool removeCover = false,
+    AudioContainer? format,
+  }) async {
+    final request = tagsRequestJson(
+      tags,
+      cover: cover,
+      removeCover: removeCover,
+      format: format,
+    );
+    final dst = _tagsDestination(path, to, inPlace);
+    await BackendAudio.writeTagsFileAsync(path, dst, request, cover?.data);
+  }
+
+  /// The destination of [writeTagsToFile]: [path] itself in place, else [to].
+  static String _tagsDestination(String path, String? to, bool inPlace) {
+    if (inPlace) {
+      if (to != null) {
+        throw ArgumentError('Pass to or inPlace: true, not both');
+      }
+      return path;
+    }
+    if (to == null) {
+      throw ArgumentError('Pass to (a new file) or inPlace: true');
+    }
+    // Absolute and without `.` / `..` segments; no dart:io on the web.
+    Uri normalized(String value) =>
+        Uri.base.resolveUri(Uri.file(value)).normalizePath();
+    if (normalized(to) == normalized(path)) {
+      throw ArgumentError.value(
+        to,
+        'to',
+        'is the same file as path; use inPlace: true',
+      );
+    }
+    return to;
+  }
 
   /// Encodes the whole audio as a WAV file in [format]: a converter from any
   /// supported format to WAV. Heavy for long files.

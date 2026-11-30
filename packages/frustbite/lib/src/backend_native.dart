@@ -223,6 +223,49 @@ final class BackendAudio implements ffi.Finalizable {
     }
   }
 
+  /// Rewrites the tags of [src] (a whole file in memory) as the UTF-8 JSON
+  /// [request]; [cover] is the image of a `"set"` request.
+  static Uint8List writeTags(
+    Uint8List src,
+    Uint8List request,
+    Uint8List? cover,
+  ) {
+    _ensureCompatible();
+    return nativeWriteTags(src, request, cover);
+  }
+
+  // Plain bytes cross the isolate boundary; no handle is involved.
+  static Future<Uint8List> writeTagsAsync(
+    Uint8List src,
+    Uint8List request,
+    Uint8List? cover,
+  ) {
+    _ensureCompatible();
+    return Isolate.run(() => nativeWriteTags(src, request, cover));
+  }
+
+  /// Rewrites the tags of the file [src] into [dst] (the same path: in
+  /// place), replacing [dst] atomically.
+  static void writeTagsFile(
+    String src,
+    String dst,
+    Uint8List request,
+    Uint8List? cover,
+  ) {
+    _ensureCompatible();
+    nativeWriteTagsFile(src, dst, request, cover);
+  }
+
+  static Future<void> writeTagsFileAsync(
+    String src,
+    String dst,
+    Uint8List request,
+    Uint8List? cover,
+  ) {
+    _ensureCompatible();
+    return Isolate.run(() => nativeWriteTagsFile(src, dst, request, cover));
+  }
+
   /// Files can be written on native platforms.
   static void ensureSaveSupported() {}
 
@@ -495,6 +538,62 @@ List<SilenceRange> nativeDetectSilence(
   } finally {
     frustbite_free_u64(ptr, outLen.value);
   }
+});
+
+/// Copies [bytes] into [arena] memory; null when empty.
+ffi.Pointer<ffi.Uint8> _nativeBytes(ffi.Arena arena, Uint8List? bytes) =>
+    bytes == null || bytes.isEmpty
+    ? ffi.nullptr.cast<ffi.Uint8>()
+    : (arena<ffi.Uint8>(bytes.length)
+        ..asTypedList(bytes.length).setAll(0, bytes));
+
+/// Rewrites the tags of [src] as the JSON [request]; [cover] is the image of a
+/// `"set"` request.
+Uint8List nativeWriteTags(Uint8List src, Uint8List request, Uint8List? cover) =>
+    ffi.using((arena) {
+      // The export needs a non-null `src`, even for empty input.
+      final srcPtr = arena<ffi.Uint8>(src.isEmpty ? 1 : src.length)
+        ..asTypedList(src.length).setAll(0, src);
+      final out = arena<ffi.Pointer<ffi.Uint8>>();
+      final outLen = arena<ffi.Size>();
+      checkError(
+        frustbite_write_tags(
+          srcPtr,
+          src.length,
+          _nativeBytes(arena, request),
+          request.length,
+          _nativeBytes(arena, cover),
+          cover?.length ?? 0,
+          out,
+          outLen,
+        ),
+        'operation: writeTags',
+      );
+      try {
+        return _copyBytes(out.value, outLen.value);
+      } finally {
+        _freeBytes(out.value, outLen.value);
+      }
+    });
+
+/// Rewrites the tags of the file [src] into [dst] as the JSON [request].
+void nativeWriteTagsFile(
+  String src,
+  String dst,
+  Uint8List request,
+  Uint8List? cover,
+) => ffi.using((arena) {
+  checkError(
+    frustbite_write_tags_file(
+      src.toNativeUtf8(allocator: arena).cast(),
+      dst.toNativeUtf8(allocator: arena).cast(),
+      _nativeBytes(arena, request),
+      request.length,
+      _nativeBytes(arena, cover),
+      cover?.length ?? 0,
+    ),
+    src == dst ? 'path: $src' : 'path: $src, to: $dst',
+  );
 });
 
 /// Copies a native byte buffer into Dart memory. Does not free it.

@@ -201,9 +201,42 @@ Things to know:
   and the decoded length matches the source.
 - Opus from more than two channels: mono output averages all of them; stereo
   output throws `UnsupportedFormatException`. FLAC takes up to 8 channels.
-- Encoding works in memory, like the rest of editing. No tags are written yet.
+- Encoding works in memory, like the rest of editing.
 - An empty result saved as FLAC is a valid file that frustbite cannot open
   again.
+
+### Tags at save time
+
+`encode`, `encodeAsync`, `saveAs` and `saveAsAsync` take `tags` and `cover`.
+The file gets exactly what you pass, and `null` means none: nothing is copied
+from the sources on their own, because an edit may join several of them.
+Keeping the tags of a converted file is one argument each:
+
+```dart
+final song = Frustbite.fromFile('song.mp3');
+song.saveAs(
+  'song.flac',
+  const AudioOutput.flac(),
+  tags: song.tags,
+  cover: song.cover,
+);
+
+final clip = await voice
+    .edit()
+    .trimSilence()
+    .encodeAsync(
+      AudioOutput.opusVoice(container: OpusContainer.caf),
+      tags: const AudioTags(title: 'Voice message 1'),
+    );
+```
+
+FLAC gets Vorbis comments and a `PICTURE` block, Opus in Ogg Vorbis comments
+and a `METADATA_BLOCK_PICTURE`, WAV an ID3v2 chunk (with the cover) and RIFF
+`INFO`, and Opus in CAF an `info` chunk that Apple reads; CAF stores no cover,
+so `cover` is ignored there. The values are checked as for
+[`writeTags`](/reading-audio#writing-tags), before anything is decoded. To change
+the tags of a file that already exists, see
+[Writing tags](/reading-audio#writing-tags).
 
 ### Ogg or CAF for Opus
 

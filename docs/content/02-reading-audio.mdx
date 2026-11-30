@@ -1,6 +1,6 @@
 ---
 title: Reading audio
-description: Info, tags, cover art, waveforms, decoding and async variants.
+description: Info, tags, cover art, waveforms, decoding, async variants and writing tags.
 ---
 
 ## Info
@@ -33,9 +33,136 @@ if (cover != null) {
 `AudioTags` has `title`, `artist`, `album`, `albumArtist`, `genre`, `comment`,
 `year`, `track`, `trackTotal`, `disc` and `discTotal`. Missing values are
 `null`, and a source without tags gives an empty `AudioTags`. `cover` is
-`null` when there is no embedded picture.
+`null` when there is no embedded picture. `AudioTags` has `copyWith`, `==` and
+`hashCode`.
 
-WebM files give no tags (see [Formats and build](/formats-and-build)).
+Tags are read from every format except WebM (see
+[Formats and build](/formats-and-build)), Opus in CAF included (its `info`
+chunk). A track or disc number of 0 reads as `null`, as a year of 0 does.
+
+## Writing tags
+
+frustbite writes the same 11 fields and the cover: into the files it encodes
+(see [Editing](/editing#tags-at-save-time)), and into existing files without
+touching the audio. The decoded audio before and after is identical.
+
+```dart
+final audio = Frustbite.fromFile('song.mp3');
+final fixed = audio.tags.copyWith(artist: 'Someone', year: 2024);
+audio.dispose();
+
+// Into a new file; song.mp3 stays as it is:
+Frustbite.writeTagsToFile('song.mp3', fixed, to: 'song-fixed.mp3');
+
+// Into song.mp3 itself, atomically:
+Frustbite.writeTagsToFile('song.mp3', fixed, inPlace: true);
+
+// Bytes in, bytes out (every platform, the web included):
+final tagged = Frustbite.writeTags(bytes, fixed);
+
+// A new front cover, or removeCover: true to remove every picture:
+final covered = Frustbite.writeTags(
+  bytes,
+  fixed,
+  cover: AudioCover(data: png, mimeType: 'image/png'),
+);
+```
+
+| Method | What it does |
+| --- | --- |
+| `Frustbite.writeTags(bytes, tags, {cover, removeCover, format})` | Returns `bytes` (a whole file) with new tags. |
+| `Frustbite.writeTagsAsync(...)` | The same on a background isolate (on the web: a later event-loop turn). |
+| `Frustbite.writeTagsToFile(path, tags, {to, inPlace, cover, removeCover, format})` | Writes the result to the new file `to`, or with `inPlace: true` to `path` itself. Exactly one of the two. Not on the web. |
+| `Frustbite.writeTagsToFileAsync(...)` | The same on a background isolate. |
+
+Rules:
+
+- **The 11 fields are written exactly as given**, so a `null` field is removed
+  from the file. Read, `copyWith`, write is the usual pattern. `copyWith` keeps
+  a field for a `null` argument; to clear one, build a new `AudioTags`.
+- **What you do not change stays.** A field whose value equals what `tags`
+  reads from the file is left as it is, with every value it holds: a second
+  genre, the full date `2019-05-12` behind `year: 2019`. Items outside the 11
+  fields stay too: lyrics, ReplayGain, custom keys and comments with a
+  description (such as `iTunSMPB`; `comment` is the comment without one).
+- **Cover.** `cover` replaces the front cover and keeps the other pictures; a
+  file without a front cover gets one. `removeCover: true` removes every
+  picture. With neither, the pictures stay. Both together is an
+  `ArgumentError`.
+- **`format`** is the same optional container hint `fromMemory` takes. The
+  format is detected from the first bytes; an MP3 with other data before its
+  first frame and no ID3 tag needs `format: AudioContainer.mp3`.
+- **`to` naming `path`** is an `ArgumentError` (use `inPlace: true`). Paths are
+  compared normalised and absolute only: a symlink or another letter case is
+  not caught, and the write then happens in place, still atomically. An
+  existing file at `to` is replaced.
+
+### Formats
+
+| Format | Where the tags go | Cover |
+| --- | --- | --- |
+| MP3, AAC (ADTS) | ID3v2.4 | yes |
+| MP4/M4A | `ilst` atoms | `covr`; its pictures have no type, so `cover` replaces the first |
+| FLAC | Vorbis comments | `PICTURE` block |
+| Ogg Opus, Ogg Vorbis | Vorbis comments | `METADATA_BLOCK_PICTURE` |
+| WAV | ID3v2 (`id3 ` chunk) and RIFF `INFO`, both always written; a missing one is created | in ID3v2 |
+| Opus in CAF | the CAF `info` chunk | not stored |
+| WebM/Matroska | not supported | |
+
+A file with several tags (ID3v1 and ID3v2 in one MP3, for example) gets the
+new values in each of them, and the format's main tag is created when it is
+missing. In Opus CAF, frustbite writes Apple's keys (`title`, `artist`,
+`album`, `genre`, `comments`, `year`, `track number` as `N` or `N/T`) plus
+`album artist` and `disc number`, keeps every other key, and replaces the
+first `info` chunk or inserts one before `data`. Apple reads these tags
+(`afinfo -i`, AVFoundation). CAF has no standard place for a picture, so
+`cover` and `removeCover` do nothing there. MP4 stores a JPEG, PNG, GIF or BMP
+cover with its type; another type (WebP, TIFF) is stored untyped and reads back
+by its bytes.
+
+A FLAC file that also carries an ID3v2 tag (not standard, but some taggers add
+one) keeps that tag unchanged: lofty does not rewrite it. Its old values can
+still show through: a field removed from the Vorbis comments may still read
+from it, and `removeCover: true` leaves its picture.
+
+### Safety of the file forms
+
+`writeTagsToFile` writes a temporary file `.<name>.frustbite-<hex>.tmp` in the
+destination's folder: it copies the source, rewrites the tags, syncs the file
+to disk and renames it over the destination. The destination changes all at
+once. On an error the temporary file is removed and the destination is left as
+it was; a crash or a power cut midway leaves the old file whole too.
+
+- A symlink destination is followed: its target is replaced, and the link
+  stays a link.
+- A read-only destination (in place, or `to` an existing read-only file) is
+  left alone and throws `FrustbiteIoException`. A copy of a read-only source
+  works and keeps the source's mode.
+- The rename makes a new file, so hard links to the old one, its extended
+  attributes and its owner and group are not carried over: the new file
+  belongs to the user who writes it. Until the source's permissions are
+  applied, the temporary file is readable by its owner only.
+
+**Open objects are not refreshed.** A `Frustbite` caches its tags and cover.
+One opened on a file before you rewrite it still returns the old tags (its
+audio is unchanged, so decoding stays correct). Open a new one to see the new
+tags.
+
+### Errors and memory
+
+| Error | When |
+| --- | --- |
+| `ArgumentError` | Before any native work: a string with U+0000 (an empty or whitespace-only string counts as `null`), `year` outside 1 to 9999, `track`, `trackTotal`, `disc` or `discTotal` outside 1 to 65535, an empty cover or one whose MIME type is neither `image/...` nor `application/octet-stream`, `cover` with `removeCover`, or not exactly one of `to` and `inPlace: true`. Tags and a cover read from a file always pass: out-of-range values read as `null`, an unknown cover type as `application/octet-stream`. |
+| `UnsupportedFormatException` | WebM/Matroska, data that is no known format, or an empty file. Corrupt data whose first bytes are damaged is not recognised, so it gives this too. |
+| `DecodingException` | Empty bytes passed to `writeTags`, or truncated or corrupt data of a recognised format. |
+| `EncodingException` | The tags cannot be written to a file that was parsed. |
+| `InvalidPathException` | An empty `path` or `to`. |
+| `FrustbiteIoException` | A missing file or folder, a read-only destination, a failed rename. |
+
+`writeTags` holds the input and the result in memory. `writeTagsToFile`
+rewrites MP3, AAC and FLAC in the file in 64 KB steps, but reads MP4/M4A, WAV,
+Ogg and CAF into memory whole; bounded memory for those comes with streaming
+in a later stage.
 
 ## Waveform
 

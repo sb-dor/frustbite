@@ -40,7 +40,8 @@ of the project on its own, then ready-made recipes for typical tasks.
 frustbite is a Dart package that reads and edits audio files. It
 reads file information, tags, cover art, the waveform and "raw" audio
 (PCM). It can trim, join, mix, apply fades,
-normalize, change the sample rate and save the result as WAV, FLAC or Opus. All the heavy work
+normalize, change the sample rate and save the result as WAV, FLAC or Opus, and it writes
+tags and cover art, both into the files it saves and into existing files. All the heavy work
 (parsing formats, decoding and editing) is written in **Rust**, because
 it is much faster than pure Dart.
 
@@ -51,8 +52,9 @@ it is much faster than pure Dart.
   `just_audio`, `media_kit`) and give it the bytes from `toWav()`. This way, iOS
   can play even Opus and Vorbis, which the system cannot play on its own;
 - it does not record audio from the microphone;
-- it does not write MP3 or AAC, or tags: the output is WAV, FLAC or Opus. Why,
-  and what comes next, is in section 1.2;
+- it does not write MP3 or AAC: the output is WAV, FLAC or Opus (the tags of
+  existing MP3 and AAC files can be changed). Why, and what comes next, is in
+  section 1.2;
 - it does not open URLs: you need to download the file yourself first.
 
 The package itself does not depend on other Dart packages, and it must stay that way. A
@@ -81,7 +83,8 @@ dependencies into `frustbite`.
                                                │  │
 ┌──────────────────────────────────────────────▼──▼──────────────────────────────┐
 │ Rust core  native/  →  libfrustbite.dylib / .so / frustbite.dll / .wasm        │
-│   ffi.rs  →  probe, decode, waveform, tags, edit, wav, silence, encode (.rs)   │
+│   ffi.rs  →  probe, decode, waveform, tags, edit, wav, silence, encode,        │
+│              tag_write, caf_tags (.rs)                                         │
 │                 │                                                              │
 │                 └── libraries: symphonia, opus-pure, libflac-rs, lofty, rubato │
 └────────────────────────────────────────────────────────────────────────────────┘
@@ -237,6 +240,11 @@ mature Rust encoder appears. AAC will most likely go through system encoders (Ap
 AudioToolbox, Android MediaCodec, Windows Media Foundation), but Linux has no
 such encoder, so "the same everywhere" will no longer hold. Until then, an app can take WAV from
 frustbite and compress it with a system encoder or another package.
+
+**Tags (stage 3, second half; decisions T-A…T-K).** frustbite writes tags without
+re-encoding: into the files it saves and into existing MP3, AAC, MP4/M4A, FLAC, Ogg, WAV
+and Opus CAF files. That needs no encoder at all, only the tag formats, which `lofty`
+already writes; the CAF `info` chunk is our own code. Section 8.1 shows how.
 
 ---
 
@@ -400,7 +408,7 @@ All `frustbite_*` functions follow the same rules. They are described in
 4. **Buffers allocated by Rust are also freed by Rust**, through
    `frustbite_free_f32(ptr, len)` or `frustbite_free_bytes(ptr, len)`. The length
    passed is the same one that was returned.
-5. **ABI version.** `frustbite_abi_version()` returns a number (currently `3`). Dart
+5. **ABI version.** `frustbite_abi_version()` returns a number (currently `4`). Dart
    compares it with its own `frustbiteAbiVersion` in `lib/src/abi.dart`. If the numbers do not
    match, the binary is not from this package version, and Dart throws a `StateError`.
 
@@ -423,6 +431,8 @@ All exported functions:
 | `frustbite_render(audio, sources, sources_len, ops, ops_len, out)` | apply the editing steps (JSON) and return a new handle |
 | `frustbite_render_wav(audio, sources, sources_len, ops, ops_len, format, …)` | the same, but return WAV bytes |
 | `frustbite_render_encoded(audio, sources, sources_len, ops, ops_len, output, output_len, …)` | the same, but return the bytes of a WAV, FLAC or Opus file; `output` is the settings as JSON |
+| `frustbite_write_tags(src, src_len, request, request_len, cover, cover_len, out, out_len)` | return the bytes of a whole audio file with new tags; `request` is JSON, `cover` the image bytes |
+| `frustbite_write_tags_file(src_path, dst_path, request, request_len, cover, cover_len)` | the same for a file, written atomically to `dst_path` (may equal `src_path`); not in wasm |
 | `frustbite_detect_silence(audio, threshold_db, min_duration_ms, out, out_len)` | find the pauses (start/end pairs in microseconds) |
 | `frustbite_free_u64(ptr, len)` | free a `u64` buffer (the result of `detect_silence`) |
 | `frustbite_alloc` / `frustbite_dealloc` | wasm only: memory allocation for the web |
@@ -472,7 +482,7 @@ This is the most important FFI rule. In our project it looks like this:
 | input bytes for `open_memory` | Dart (`calloc`/`arena`) | Dart | automatically in `ffi.using` |
 | `FrustbiteAudio*` handle | Rust (`Box::into_raw`) | Rust | `frustbite_free`: explicitly in `dispose()` or by the finalizer |
 | PCM/waveform buffer | Rust | Rust | `frustbite_free_f32` right after copying into Dart |
-| tags JSON, cover art, MIME | Rust | Rust | `frustbite_free_bytes` right after copying |
+| tags JSON, cover art, MIME, retagged file bytes | Rust | Rust | `frustbite_free_bytes` right after copying |
 
 The pattern that the Dart code always repeats the same way:
 
@@ -696,7 +706,7 @@ All files are in `native/src/`.
 | `opus.rs` | Opus decoder based on `opus-pure`, OpusHead header parsing, pre-skip |
 | `decode.rs` | `PacketDecoder`: the "packet → decoder → float samples" loop, skipping broken packets (no more than 64 in a row) |
 | `waveform.rs` | streaming waveform: blocks of 256 frames → buckets (peak/rms), memory does not grow with file length |
-| `tags.rs` | tags and cover art through `lofty`, result as JSON |
+| `tags.rs` | tags and cover art through `lofty` (CAF through `caf_tags.rs`), result as JSON |
 | `edit.rs` | **editing** (stage 2): a list of `Op` operations from JSON, `render()` applies them in order to the decoded PCM; resampling through `rubato` |
 | `wav.rs` | WAV writing (16-bit, 24-bit, float32) by hand, without dependencies |
 | `encode.rs` | **encoding** (stage 3): parses the output settings (JSON) and passes the PCM to the right encoder; behind `frustbite_render_encoded` |
@@ -704,6 +714,8 @@ All files are in `native/src/`.
 | `opus_enc.rs` | Opus encoder on `opus-pure`: resamples to 48 kHz, mono or stereo, Ogg through the `opus-pure` writer, CAF through `caf.rs` |
 | `caf.rs` | Opus in CAF: writes the layout that Apple's `afconvert` writes (and that plays on iOS) and reads it back |
 | `caf_view.rs` | an Opus CAF that is cut short, has an unknown `data` size (-1) or claims more frames than its packets hold is served to Symphonia's CAF demuxer as a consistent file: a new header for the packets that are really there, then the original audio bytes |
+| `tag_write.rs` | **tag writing** (stage 3): parses the request JSON, writes the 11 fields and the cover with `lofty` into every tag of the file (creating the main one, and for WAV also RIFF `INFO`), sends CAF to `caf_tags.rs`; the file form copies into a temporary file, retags, syncs and renames it over the destination; behind `frustbite_write_tags` and `frustbite_write_tags_file` |
+| `caf_tags.rs` | the CAF `info` chunk (`opus` feature): reads the tags of an Opus CAF and writes them, replacing the first `info` chunk or inserting one before `data` and keeping keys that are not ours |
 | `silence.rs` | streaming silence search `detect_silence` (does not keep all the audio in memory) |
 | `wasm_alloc.rs` | wasm only: `frustbite_alloc`/`frustbite_dealloc` |
 
@@ -714,7 +726,7 @@ Third-party libraries (all pure Rust, so that everything builds for wasm):
 - **opus-pure**: the Opus decoder (symphonia cannot decode Opus) and the Opus encoder.
   Why it was chosen is written in `native/RESEARCH.md`;
 - **libflac-rs**: the FLAC encoder (BSD-3, `flac` feature);
-- **lofty**: tags (ID3, Vorbis comments, MP4) and cover art;
+- **lofty**: reads and writes tags (ID3, Vorbis comments, MP4, RIFF INFO) and cover art;
 - **serde_json**: gives the tags to Dart as JSON and reads the list of editing
   operations;
 - **rubato**: sample rate conversion (FFT resampler, `resample`).
@@ -744,7 +756,7 @@ All files are in `packages/frustbite/lib/src/`.
 
 | File | What is inside |
 |---|---|
-| `frustbite_base.dart` | **the `Frustbite` class**: `fromFile`, `fromMemory`, `info`, `tags`, `cover`, `waveform`, `decode`, `edit`, `concat`, `toWav`, `saveWav`, `detectSilence`, `*Async`, `dispose`, the `_busy` counter |
+| `frustbite_base.dart` | **the `Frustbite` class**: `fromFile`, `fromMemory`, `info`, `tags`, `cover`, `waveform`, `decode`, `edit`, `concat`, `toWav`, `saveWav`, `encode`, `saveAs`, `detectSilence`, the static `writeTags` and `writeTagsToFile`, `*Async`, `dispose`, the `_busy` counter |
 | `audio_edit.dart` | `AudioEdit` (part of `frustbite_base.dart` through `part`): collects operations, encodes them as JSON and gets the result with one call to `frustbite_render` / `frustbite_render_wav` / `frustbite_render_encoded` |
 | `audio_output.dart` | `AudioOutput` (`wav`, `flac`, `opusVoice`, `opusMusic`) with `FlacBitDepth`, `OpusContainer`; checks the settings and turns them into JSON for `encode` and `saveAs` |
 | `silence_range.dart` | `SilenceRange`, the result of `detectSilence` |
@@ -754,9 +766,9 @@ All files are in `packages/frustbite/lib/src/`.
 | `bindings/bindings.dart` | **generated**: `@Native` function declarations |
 | `enums.dart` | **generated**: `FrustbiteErrorCode`, `FrustbiteContainer`, `FrustbiteCodec`, `FrustbiteWaveformMode` |
 | `audio_enums.dart` | public `AudioCodec`, `AudioContainer`, `WaveformMode` and their conversion to "wire" numbers |
-| `audio_info.dart`, `audio_tags.dart`, `audio_pcm.dart`, `waveform.dart` | result classes |
+| `audio_info.dart`, `audio_tags.dart`, `audio_pcm.dart`, `waveform.dart` | result classes; `audio_tags.dart` also has `AudioTags.copyWith` and builds and checks the JSON request of a tag write |
 | `frustbite_exception.dart` | `FrustbiteException` and its subclasses, `checkError(code)` |
-| `abi.dart` | `frustbiteAbiVersion = 3` and the check |
+| `abi.dart` | `frustbiteAbiVersion = 4` and the check |
 | `hook/*.dart` | build hook code (section 5) |
 
 Usage example:
@@ -834,9 +846,52 @@ A failing encoder gives error code 7 (`EncodingException`). Decisions W-A…W-H.
   frustbite also reads Opus in CAF, including `afconvert` files.
 - **Limits:** frustbite cannot reopen an empty FLAC (0 frames; a symphonia limit, the file is
   valid); an empty source in CAF decodes to 648 frames of silence on Apple (frustbite reads
-  0); everything is encoded in memory (streaming is stage 4); no tags are written.
+  0); everything is encoded in memory (streaming is stage 4).
 - **Size:** each native library grows by about 0.4 MB. No new Cargo feature names: `flac` also
   pulls `libflac-rs`, `opus` also enables the encoder and CAF.
+
+**Tag writing (stage 3).** `encode` and `saveAs` (and the `*Async` forms) take `tags:` and
+`cover:`; the file gets exactly those, nothing is copied from the source. Existing files are
+retagged with `Frustbite.writeTags(bytes, tags)` (bytes in, bytes out, also on the web) and
+`Frustbite.writeTagsToFile(path, tags, to: other)` or `inPlace: true`:
+
+```dart
+final song = Frustbite.fromFile('song.mp3');
+song.saveAs('song.flac', const AudioOutput.flac(), tags: song.tags, cover: song.cover);
+Frustbite.writeTagsToFile('song.mp3', song.tags.copyWith(artist: 'Someone'), inPlace: true);
+song.dispose(); // `song` still shows the old tags: open a new Frustbite to see the new ones
+```
+
+What happens inside:
+
+1. `audio_tags.dart` checks the values (a string with U+0000, a year outside 1–9999, a track or
+   disc outside 1–65535, a wrong cover type: `ArgumentError` before any native call) and builds
+   JSON such as `{"tags":{"title":"…","year":2024,…},"cover":"keep","coverMime":null,"format":null}`.
+   The cover is `"keep"`, `"set"` (the image goes in a separate buffer) or `"remove"`.
+2. `frustbite_write_tags` (`tag_write.rs`) looks at the first bytes: a CAF goes to
+   `caf_tags.rs`, a known signature or an ID3 tag to `lofty`, anything else is
+   `UnsupportedFormat` (otherwise lofty would hunt for an MP3 frame sync and put ID3 on a WebM
+   file). lofty writes the 11 fields into every tag in the file, creates the main tag when it is
+   missing (for WAV both ID3v2 and RIFF INFO) and saves into a `Cursor<Vec<u8>>`. A null field is
+   removed. A field whose value equals what reading reports from that tag (`tags::fields_of`) is
+   left untouched with all its items (a second genre, a full date); items outside the 11 fields,
+   comments with a description (`iTunSMPB`) included, stay.
+3. `frustbite_write_tags_file` does the same on disk: it creates
+   `.<name>.frustbite-<hex>.tmp` (mode 0600 on unix) next to the destination, copies the source
+   into it, lets lofty change it in place, syncs it, gives it the source's permissions and
+   renames it over the destination. On an error the temporary file is deleted and the original
+   is untouched. Symlinks are resolved, a read-only destination is an `IoError`. The new file
+   belongs to the user who writes it (owner and group are not kept).
+4. Save time is just encode, then `frustbite_write_tags` on the result, in Dart.
+
+- **Formats:** MP3 and AAC get ID3v2.4, MP4/M4A `ilst` and `covr`, FLAC and Ogg Vorbis comments
+  with a picture, WAV ID3v2 and RIFF INFO, Opus in CAF the `info` chunk with Apple's keys
+  (Apple reads it: `afinfo -i`, checked by `test/apple_tags_test.dart`). CAF has no cover.
+  Matroska/WebM cannot be written (`UnsupportedFormat`).
+- **Memory:** lofty moves data in 64 KB steps for MP3, AAC and FLAC, but reads MP4/M4A, WAV and
+  Ogg into memory; bounded memory for them is left to stage 4.
+- **ABI 4, 19 exports.** `frustbite_write_tags` exists in wasm too, `frustbite_write_tags_file`
+  only on native. No new error codes, Cargo features or dependencies. Decisions T-A…T-K.
 
 ### 8.2. Showcase: the demo app with an editor
 
@@ -867,7 +922,8 @@ How the editor works:
 4. **Playback** of the source and the result goes through the bytes from `toWavAsync()`,
    so Opus/Vorbis also play on iOS.
 5. **Save** takes the format from a list (WAV 16-bit, 24-bit or float; FLAC; Opus voice or
-   music, in Ogg or CAF), calls `encodeAsync(output)` and saves `<name>-edited.<ext>`
+   music, in Ogg or CAF), calls `encodeAsync(output, tags: source.tags, cover: source.cover)`
+   (so the saved file keeps the source's tags and cover) and saves `<name>-edited.<ext>`
    (`output.fileExtension`) through `FilePicker.saveFile` (this also works on the web).
 6. **Lifetime.** The editor frees its results and the player, and the source
    `Frustbite` belongs to the main screen. If the screen is closed while
@@ -980,7 +1036,7 @@ tool/verify_native.sh /tmp/out/macos_arm64/libfrustbite.dylib macos_arm64
 
 The script checks that:
 
-- exactly 17 functions are exported, all with the `frustbite_` prefix;
+- exactly 19 functions are exported, all with the `frustbite_` prefix;
 - on Android, the alignment is 16 KB;
 - on Linux, glibc is not newer than 2.17 and there are no extra dependencies;
 - on Apple, the install name and minimum OS are correct;
@@ -1236,10 +1292,10 @@ Useful tricks:
 
 In this repository:
 
-- `docs/DECISIONS.md`: **why** things are done this way (all decisions R1–R27, D-A…D-L, E-A…E-H);
-- `docs/ROADMAP.md`: what is done (reading, distribution, editing) and
-  what comes next: compressed encoders, tag writing, streaming processing, a CLI and
-  a separate player package;
+- `docs/DECISIONS.md`: **why** things are done this way (all decisions R1–R27, D-A…D-L, E-A…E-H,
+  W-A…W-H, T-A…T-K);
+- `docs/ROADMAP.md`: what is done (reading, distribution, editing, encoding, tag writing,
+  publishing) and what comes next: streaming processing, a CLI and a separate player package;
 - `AGENTS.md`, `CONTRIBUTING.md`: rules and commands;
 - `native/RESEARCH.md`: the choice of the opus decoder;
 - `docs/superpowers/specs/` and `docs/superpowers/plans/`: the original design and plans.

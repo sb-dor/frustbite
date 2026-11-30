@@ -16,7 +16,9 @@ description: Supported formats, known limitations and build options.
 | PCM | WAV |
 
 All formats are decoded to `f32` PCM. Writing is covered in
-[Editing](/editing#encoding): WAV, FLAC and Opus (in Ogg or CAF).
+[Editing](/editing#encoding): WAV, FLAC and Opus (in Ogg or CAF). Tags are
+read from every container except WebM/Matroska and written to all of those
+too; see [Writing tags](/reading-audio#writing-tags).
 
 ## Known limitations
 
@@ -27,12 +29,14 @@ All formats are decoded to `f32` PCM. Writing is covered in
 - **Opus in MP4.** Opus in an MP4 container is unsupported. Opus in Ogg, in
   WebM/Matroska and in CAF (including files from Apple's `afconvert`) is
   supported.
-- **An empty FLAC.** A FLAC file with no samples cannot be opened again.
-  frustbite writes a valid file; the decoder it reads with rejects it.
+- **An empty FLAC.** A FLAC file with no samples cannot be opened again, with
+  or without tags. frustbite writes a valid file; the decoder it reads with
+  rejects it.
 - **An empty CAF.** An empty source saved as Opus in CAF decodes to 648 frames
   of silence on Apple. frustbite reads it as 0 frames.
-- **WebM tags.** WebM gives no tags, because the tag library has no Matroska
-  support. The reported duration may include up to one packet of tail padding.
+- **WebM tags.** WebM gives no tags, and tags cannot be written to it,
+  because the tag library has no Matroska support. The reported duration may
+  include up to one packet of tail padding.
 - **m4a and ADTS frame count.** For m4a and ADTS files, `totalFrames` includes
   the 1024-frame AAC priming. It is exact for wav, flac, mp3 with a LAME/Xing
   header, vorbis, ogg-opus and alac; mp3 without that header is counted from

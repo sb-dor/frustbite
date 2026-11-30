@@ -10,7 +10,7 @@
 /**
  * ABI contract version. Increment for incompatible signatures, layouts, or IDs.
  */
-#define FRUSTBITE_ABI_VERSION 3
+#define FRUSTBITE_ABI_VERSION 4
 
 /**
  * Pass as `format` to detect the container from the content.
@@ -412,8 +412,8 @@ FrustbiteErrorCode frustbite_get_cover(const struct FrustbiteAudio *audio,
                                        size_t *out_mime_len);
 
 /**
- * Releases a buffer from `frustbite_get_tags_json` or `frustbite_get_cover`. `len` must be
- * the length it returned. Passing null is a no-op.
+ * Releases a buffer from `frustbite_get_tags_json`, `frustbite_get_cover` or
+ * `frustbite_write_tags`. `len` must be the length it returned. Passing null is a no-op.
  *
  * # Safety
  * `ptr` must be null or a buffer returned by one of those functions with the same `len`, not
@@ -486,6 +486,48 @@ FrustbiteErrorCode frustbite_render_encoded(const struct FrustbiteAudio *audio,
                                             size_t output_len,
                                             uint8_t **out,
                                             size_t *out_len);
+
+/**
+ * Returns `src` (`src_len` bytes of a tagged format, or CAF) with its tags rewritten as the
+ * JSON `request` (`request_len` bytes: `{"tags":{..},"cover":"keep"|"set"|"remove",
+ * "coverMime":..,"format":..}`). `cover` (`cover_len` bytes) is the image for `"set"`. On
+ * success `*out` receives `*out_len` bytes to release with `frustbite_free_bytes`. A malformed
+ * or invalid `request` gives `InvalidParameter`, an unsupported container `UnsupportedFormat`,
+ * input that cannot be parsed `DecodingError`, and a failed tag write on a parsed file
+ * `EncodingError`.
+ *
+ * # Safety
+ * `src` must be valid for reads of `src_len` bytes; `request` and `cover` must be valid for
+ * reads of their lengths (each may be null only when its length is 0); `out` and `out_len`
+ * must be valid for a write.
+ */
+FrustbiteErrorCode frustbite_write_tags(const uint8_t *src,
+                                        size_t src_len,
+                                        const uint8_t *request,
+                                        size_t request_len,
+                                        const uint8_t *cover,
+                                        size_t cover_len,
+                                        uint8_t **out,
+                                        size_t *out_len);
+
+/**
+ * Rewrites the tags of the file `src_path` as the JSON `request` (see `frustbite_write_tags`)
+ * and writes the result to `dst_path`. The two may be the same file, which is then replaced in
+ * one step: a failure leaves it untouched. Both are NUL-terminated UTF-8 paths; a non-UTF-8 or
+ * empty one is `InvalidPath`. Errors as for `frustbite_write_tags`, plus `IoError` for file
+ * system errors (missing source or folder, read-only destination). Does I/O: call it off the
+ * UI thread. Not available on wasm.
+ *
+ * # Safety
+ * `src_path` and `dst_path` must be valid NUL-terminated strings; `request` and `cover` must
+ * be valid for reads of their lengths (each may be null only when its length is 0).
+ */
+FrustbiteErrorCode frustbite_write_tags_file(const char *src_path,
+                                             const char *dst_path,
+                                             const uint8_t *request,
+                                             size_t request_len,
+                                             const uint8_t *cover,
+                                             size_t cover_len);
 
 /**
  * Finds silent stretches: runs of at least `min_duration_ms` in which every channel stays

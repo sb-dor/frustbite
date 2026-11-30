@@ -32,6 +32,14 @@
 //   Future<Uint8List> renderEncodedAsync(List<BackendAudio> sources, Uint8List ops, Uint8List output);
 //   List<SilenceRange> detectSilence(double thresholdDb, int minDurationMs);
 //   Future<List<SilenceRange>> detectSilenceAsync(double thresholdDb, int minDurationMs);
+//   // Tag writing: `request` is the UTF-8 JSON request, `cover` the image of a
+//   // "set" request. Plain bytes, no handle. Async: native `Isolate.run`,
+//   // web `Future(() => sync call)`.
+//   static Uint8List writeTags(Uint8List src, Uint8List request, Uint8List? cover);
+//   static Future<Uint8List> writeTagsAsync(Uint8List src, Uint8List request, Uint8List? cover);
+//   // `src == dst` means in place. Web: throw UnsupportedError.
+//   static void writeTagsFile(String src, String dst, Uint8List request, Uint8List? cover);
+//   static Future<void> writeTagsFileAsync(String src, String dst, Uint8List request, Uint8List? cover);
 //   // Native: no-op / dart:io writes. Web: throw UnsupportedError.
 //   static void ensureSaveSupported();
 //   static void writeFile(String path, Uint8List bytes);

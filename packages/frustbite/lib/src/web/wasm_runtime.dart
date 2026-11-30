@@ -179,6 +179,18 @@ extension type _Exports._(JSObject _) implements JSObject {
     int outLen,
   );
 
+  @JS('frustbite_write_tags')
+  external int writeTags(
+    int src,
+    int srcLen,
+    int request,
+    int requestLen,
+    int cover,
+    int coverLen,
+    int out,
+    int outLen,
+  );
+
   @JS('frustbite_detect_silence')
   external int detectSilence(
     int audio,
@@ -547,6 +559,55 @@ final class WasmRuntime {
       }
     });
   });
+
+  /// Rewrites the tags of [src] as the JSON [request]; [cover] is the image
+  /// of a `"set"` request. One block: `[out | outLen | src | request |
+  /// cover]`.
+  Uint8List writeTags(Uint8List src, Uint8List request, Uint8List? cover) {
+    final coverBytes = cover ?? Uint8List(0);
+    final srcOffset = 2 * _word;
+    final requestOffset = srcOffset + src.length;
+    final coverOffset = requestOffset + request.length;
+    return _withAlloc(coverOffset + coverBytes.length, _word, (block) {
+      for (final (offset, bytes) in [
+        (srcOffset, src),
+        (requestOffset, request),
+        (coverOffset, coverBytes),
+      ]) {
+        if (bytes.isNotEmpty) {
+          JSUint8Array(
+            _memory,
+            block + offset,
+            bytes.length,
+          ).setFrom(bytes.toJS);
+        }
+      }
+      const context = 'operation: writeTags';
+      checkError(
+        _call(
+          context,
+          () => _exports.writeTags(
+            block + srcOffset,
+            src.length,
+            request.isEmpty ? 0 : block + requestOffset,
+            request.length,
+            coverBytes.isEmpty ? 0 : block + coverOffset,
+            coverBytes.length,
+            block,
+            block + _word,
+          ),
+        ),
+        context,
+      );
+      final ptr = _u32(block);
+      final len = _u32(block + _word);
+      try {
+        return _copyBytes(ptr, len);
+      } finally {
+        _freeBytes(ptr, len);
+      }
+    });
+  }
 
   /// Silent stretches of [handle].
   List<SilenceRange> detectSilence(

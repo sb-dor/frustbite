@@ -157,6 +157,35 @@ final class BackendAudio {
     int minDurationMs,
   ) => Future(() => detectSilence(thresholdDb, minDurationMs));
 
+  /// Rewrites the tags of [src] (a whole file in memory) as the UTF-8 JSON
+  /// [request]; [cover] is the image of a `"set"` request.
+  static Uint8List writeTags(
+    Uint8List src,
+    Uint8List request,
+    Uint8List? cover,
+  ) => _current.writeTags(src, request, cover);
+
+  static Future<Uint8List> writeTagsAsync(
+    Uint8List src,
+    Uint8List request,
+    Uint8List? cover,
+  ) => Future(() => writeTags(src, request, cover));
+
+  /// Throws [UnsupportedError]: the web has no file system.
+  static void writeTagsFile(
+    String src,
+    String dst,
+    Uint8List request,
+    Uint8List? cover,
+  ) => throw UnsupportedError(_noTagFiles);
+
+  static Future<void> writeTagsFileAsync(
+    String src,
+    String dst,
+    Uint8List request,
+    Uint8List? cover,
+  ) => throw UnsupportedError(_noTagFiles);
+
   /// Throws [UnsupportedError]: the web has no file system.
   static void ensureSaveSupported() => throw UnsupportedError(_noSave);
 
@@ -178,6 +207,10 @@ const _noSave =
     'saveWav, saveAs and their async forms are unavailable on the web; use '
     'toWav or encode and hand the bytes to the '
     'browser (a download or an upload)';
+
+const _noTagFiles =
+    'Frustbite.writeTagsToFile and writeTagsToFileAsync are unavailable on '
+    'the web; use writeTags on the bytes';
 
 const _noFiles =
     'Frustbite.fromFile is unavailable on the web; use Frustbite.fromMemory';

@@ -3,6 +3,8 @@
 #[cfg(feature = "opus")]
 mod caf;
 #[cfg(feature = "opus")]
+mod caf_tags;
+#[cfg(feature = "opus")]
 mod caf_view;
 mod codecs;
 pub mod decode;
@@ -19,6 +21,7 @@ mod opus_enc;
 pub mod probe;
 pub mod silence;
 mod source;
+mod tag_write;
 mod tags;
 #[cfg(target_arch = "wasm32")]
 mod wasm_alloc;
