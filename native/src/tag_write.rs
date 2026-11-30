@@ -358,9 +358,14 @@ pub(crate) fn write_tags_in_file(
 }
 
 /// Copies `src` to `dst` with the request's tags and cover applied. `src == dst` retags the file
-/// in place. The result appears all at once: the copy is written to a temporary file next to
-/// `dst`, synced, and renamed over it. On an error the temporary file is removed and `dst` stays
-/// as it was. The copy also covers `src == dst`, so the two paths need no comparison.
+/// in place. The result appears all at once: the copy is written to a new temporary file next to
+/// `dst`, synced, given `src`'s permissions and renamed over `dst`. On an error the temporary file
+/// is removed and `dst` stays as it was. The same path covers `src == dst`, so the two paths need
+/// no comparison.
+///
+/// A rename replaces the file, so hard links to the old `dst` and its extended attributes are not
+/// carried over. A `dst` that is a symlink is resolved first: the target is replaced and the link
+/// stays a link to it.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_tags_file(
     src: &std::path::Path,
@@ -370,39 +375,72 @@ pub(crate) fn write_tags_file(
     if src.as_os_str().is_empty() || dst.as_os_str().is_empty() {
         return Err(Code::InvalidPath);
     }
+    let is_link = std::fs::symlink_metadata(dst).is_ok_and(|m| m.file_type().is_symlink());
+    let resolved;
+    let dst = if is_link {
+        resolved = std::fs::canonicalize(dst).map_err(|_| Code::IoError)?;
+        resolved.as_path()
+    } else {
+        dst
+    };
     let name = dst.file_name().ok_or(Code::InvalidPath)?;
     let folder = match dst.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => std::path::Path::new("."),
     };
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(name);
-    tmp_name.push(format!(".frustbite-{}.tmp", random_hex()));
-    let tmp = folder.join(tmp_name);
-    let result = retag_copy(src, &tmp, request).and_then(|()| {
-        // Windows replaces an existing destination; elsewhere `rename` does too.
-        std::fs::rename(&tmp, dst).map_err(|_| Code::IoError)
-    });
+    let mut source = std::fs::File::open(src).map_err(|_| Code::IoError)?;
+    let (mut file, tmp) = create_temp(folder, name)?;
+    let result = retag_copy(&mut source, &mut file, request)
+        .and_then(|()| {
+            let permissions = source.metadata().map_err(|_| Code::IoError)?.permissions();
+            file.set_permissions(permissions).map_err(|_| Code::IoError)
+        })
+        .and_then(|()| {
+            drop(file);
+            // `rename` replaces an existing destination, also on Windows.
+            std::fs::rename(&tmp, dst).map_err(|_| Code::IoError)
+        });
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
     result
 }
 
-/// Copies `src` (with its permissions) to the new file `tmp`, retags it and syncs it to disk.
+/// Creates the new file `.<name>.frustbite-<16 hex>.tmp` in `folder`, trying a new name when one
+/// is taken. An existing path is never opened.
+#[cfg(not(target_arch = "wasm32"))]
+fn create_temp(
+    folder: &std::path::Path,
+    name: &std::ffi::OsStr,
+) -> Result<(std::fs::File, std::path::PathBuf), Code> {
+    for _ in 0..8 {
+        let mut tmp_name = std::ffi::OsString::from(".");
+        tmp_name.push(name);
+        tmp_name.push(format!(".frustbite-{}.tmp", random_hex()));
+        let tmp = folder.join(tmp_name);
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(file) => return Ok((file, tmp)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(Code::IoError),
+        }
+    }
+    Err(Code::IoError)
+}
+
+/// Copies `source` into `file`, retags it and syncs it to disk.
 #[cfg(not(target_arch = "wasm32"))]
 fn retag_copy(
-    src: &std::path::Path,
-    tmp: &std::path::Path,
+    source: &mut std::fs::File,
+    file: &mut std::fs::File,
     request: &TagRequest,
 ) -> Result<(), Code> {
-    std::fs::copy(src, tmp).map_err(|_| Code::IoError)?;
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(tmp)
-        .map_err(|_| Code::IoError)?;
-    write_tags_in_file(&mut file, request)?;
+    std::io::copy(source, file).map_err(|_| Code::IoError)?;
+    write_tags_in_file(file, request)?;
     file.sync_all().map_err(|_| Code::IoError)
 }
 
@@ -1260,5 +1298,43 @@ mod tests {
         let result = write_tags_file(&path, &path, &request(full(), CoverAction::Keep));
         assert_eq!(result, Err(Code::IoError));
         assert!(std::fs::read(&path).unwrap() == input);
+    }
+
+    #[cfg(all(unix, feature = "flac"))]
+    #[test]
+    fn file_in_place_keeps_symlink() {
+        let dir = TempDir::new("symlink");
+        let (target, link) = (dir.join("real.flac"), dir.join("link.flac"));
+        std::fs::write(&target, fixture("tone.flac")).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let request = request(full(), CoverAction::Keep);
+        assert_eq!(write_tags_file(&link, &link, &request), Ok(()));
+        let meta = std::fs::symlink_metadata(&link).unwrap();
+        assert!(meta.file_type().is_symlink());
+        assert_eq!(
+            read_back(&std::fs::read(&target).unwrap()).0,
+            json_of(&full())
+        );
+        assert!(dir.leftovers().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_read_only_source_to_new_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("read_only_src");
+        let (src, dst) = (dir.join("src.wav"), dir.join("dst.wav"));
+        std::fs::write(&src, fixture("tone.wav")).unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o444)).unwrap();
+        // Root ignores the mode: nothing to test then.
+        if std::fs::OpenOptions::new().write(true).open(&src).is_ok() {
+            return;
+        }
+        let request = request(full(), CoverAction::Keep);
+        assert_eq!(write_tags_file(&src, &dst, &request), Ok(()));
+        let mode = std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o444);
+        assert_eq!(read_back(&std::fs::read(&dst).unwrap()).0, json_of(&full()));
+        assert!(dir.leftovers().is_empty());
     }
 }
