@@ -408,9 +408,9 @@ comments and a `PICTURE` block, and Ogg (Opus and Vorbis) Vorbis comments and
 `METADATA_BLOCK_PICTURE`, all through `lofty` 0.25.5. In a file with several
 tags (ID3v1, ID3v2 and APE in one MP3) every tag present gets the fields, and
 the format's primary tag is created when missing, so no stale value survives in
-a secondary tag. WAV gets both an ID3v2 `id3 ` chunk (which holds the cover)
-and RIFF `INFO`, both created when neither exists, because players differ in
-which they read. lofty is used only when the data starts with a known
+a secondary tag. WAV always gets both an ID3v2 `id3 ` chunk (which holds the
+cover) and RIFF `INFO`, a missing one created, because players differ in which
+they read. lofty is used only when the data starts with a known
 signature or an ID3v2 tag (or the hint says MP3 or ADTS): otherwise it searches
 for a frame sync and would put ID3 on WebM or random bytes. An MP3 with junk
 before its first frame and no ID3 tag therefore needs
@@ -464,9 +464,11 @@ would buy little. Documented on `writeTagsToFile`. Status: adopted.
 
 ### T-J. Errors: the existing codes
 
-Matroska/WebM and unknown data are `UnsupportedFormat`; input that cannot be
-parsed (truncated, hostile, or a lofty panic, caught as in reading) is
-`DecodingError`; a lofty write failure on a parsed file is `EncodingError`;
+Matroska/WebM, unknown data and an empty file are `UnsupportedFormat` (the
+writer is picked by the first bytes, so corrupt data whose start is damaged
+lands here too); recognised input that cannot be parsed (truncated, hostile, or
+a lofty panic, caught as in reading) is `DecodingError`, as are empty bytes
+given to `writeTags` (checked in Dart); an empty path is `InvalidPath`; a lofty write failure on a parsed file is `EncodingError`;
 file system errors (missing source or folder, read-only destination, a failed
 rename) are `IoError`. No new error code. A 0-frame FLAC cannot be reopened by
 frustbite, tagged or not (the decoder limitation known since 0.1.0 stays).

@@ -35,7 +35,8 @@ too; see [Writing tags](/reading-audio#writing-tags).
 - **An empty CAF.** An empty source saved as Opus in CAF decodes to 648 frames
   of silence on Apple. frustbite reads it as 0 frames.
 - **WebM tags.** WebM gives no tags, and tags cannot be written to it,
-  because the tag library has no Matroska support. The reported duration may include up to one packet of tail padding.
+  because the tag library has no Matroska support. The reported duration may
+  include up to one packet of tail padding.
 - **m4a and ADTS frame count.** For m4a and ADTS files, `totalFrames` includes
   the 1024-frame AAC priming. It is exact for wav, flac, mp3 with a LAME/Xing
   header, vorbis, ogg-opus and alac; mp3 without that header is counted from

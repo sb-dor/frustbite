@@ -101,7 +101,7 @@ Rules:
 | MP4/M4A | `ilst` atoms | `covr`; its pictures have no type, so `cover` replaces the first |
 | FLAC | Vorbis comments | `PICTURE` block |
 | Ogg Opus, Ogg Vorbis | Vorbis comments | `METADATA_BLOCK_PICTURE` |
-| WAV | ID3v2 (`id3 ` chunk) and RIFF `INFO`, both created when neither exists | in ID3v2 |
+| WAV | ID3v2 (`id3 ` chunk) and RIFF `INFO`, both always written; a missing one is created | in ID3v2 |
 | Opus in CAF | the CAF `info` chunk | not stored |
 | WebM/Matroska | not supported | |
 
@@ -140,9 +140,10 @@ tags.
 | Error | When |
 | --- | --- |
 | `ArgumentError` | Before any native work: a string with U+0000 (an empty or whitespace-only string counts as `null`), `year` outside 1 to 9999, `track`, `trackTotal`, `disc` or `discTotal` outside 1 to 65535, an empty cover or one that is not `image/jpeg`, `image/png`, `image/gif` or `image/bmp`, `cover` with `removeCover`, or not exactly one of `to` and `inPlace: true`. |
-| `UnsupportedFormatException` | WebM/Matroska, or data that is no known format. |
-| `DecodingException` | Empty, truncated or corrupt data. |
+| `UnsupportedFormatException` | WebM/Matroska, data that is no known format, or an empty file. Corrupt data whose first bytes are damaged is not recognised, so it gives this too. |
+| `DecodingException` | Empty bytes passed to `writeTags`, or truncated or corrupt data of a recognised format. |
 | `EncodingException` | The tags cannot be written to a file that was parsed. |
+| `InvalidPathException` | An empty `path` or `to`. |
 | `FrustbiteIoException` | A missing file or folder, a read-only destination, a failed rename. |
 
 `writeTags` holds the input and the result in memory. `writeTagsToFile`

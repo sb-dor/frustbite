@@ -9,8 +9,8 @@
 
 Read and edit audio from pure Dart: stream info, tags, cover art, waveforms and
 decoded PCM; trim, join, mix, fade, normalize, resample and save as WAV, FLAC
-or Opus; write tags and cover art. A Rust crate does the work through FFI and Dart build hooks on native
-platforms and through WebAssembly on the web.
+or Opus; write tags and cover art. A Rust crate does the work through FFI and
+Dart build hooks on native platforms and through WebAssembly on the web.
 
 Full documentation: <https://sb-dor.github.io/frustbite/>.
 
@@ -155,8 +155,8 @@ The [Flutter showcase](https://github.com/sb-dor/frustbite/tree/main/packages/sh
 pictured at the top, opens an audio file or a bundled sample and shows its
 stream info, tags, cover art and waveform. Its editor trims, fades, normalizes,
 resamples and converts to mono, plays the source and the result, and saves the
-result as WAV, FLAC or Opus with the source's tags and cover. The showcase plays audio with `audioplayers`; frustbite itself
-has no dependency on it.
+result as WAV, FLAC or Opus with the source's tags and cover. The showcase
+plays audio with `audioplayers`; frustbite itself has no dependency on it.
 
 ## Install
 
@@ -500,7 +500,7 @@ Frustbite.writeTagsToFile(
 | MP4/M4A | `ilst` atoms | `covr` (untyped, so `cover:` replaces the first picture) |
 | FLAC | Vorbis comments | `PICTURE` block |
 | Ogg Opus, Ogg Vorbis | Vorbis comments | `METADATA_BLOCK_PICTURE` |
-| WAV | an ID3v2 `id3 ` chunk and RIFF `INFO`; both are created when neither exists | in ID3v2 |
+| WAV | an ID3v2 `id3 ` chunk and RIFF `INFO`; both are always written, a missing one is created | in ID3v2 |
 | Opus in CAF | the CAF `info` chunk | not stored |
 | WebM/Matroska | not supported (`UnsupportedFormatException`) | |
 
@@ -520,10 +520,13 @@ Invalid input throws `ArgumentError` before any native work: a string with
 U+0000 (an empty or whitespace-only string counts as null), a `year` outside
 1 to 9999, a `track`, `trackTotal`, `disc` or `discTotal` outside 1 to 65535,
 an empty cover, a cover that is not `image/jpeg`, `image/png`, `image/gif` or
-`image/bmp`, or both `cover:` and `removeCover: true`. Data that cannot be
-parsed throws `DecodingException`, WebM or unknown data
-`UnsupportedFormatException`, a tag write that fails `EncodingException`, and a
-file system error `FrustbiteIoException`.
+`image/bmp`, or both `cover:` and `removeCover: true`. WebM, unknown data and
+an empty file throw `UnsupportedFormatException`; empty bytes passed to
+`writeTags`, and truncated or corrupt data of a recognised format, throw
+`DecodingException` (corrupt data whose first bytes are damaged is not
+recognised, so it can be either). A tag write that fails throws
+`EncodingException`, an empty `path` or `to` `InvalidPathException`, and a file
+system error `FrustbiteIoException`.
 
 Memory: `writeTags` holds the input and the result in memory. `writeTagsToFile`
 rewrites MP3, AAC and FLAC in the file, in 64 KB steps, but reads MP4/M4A, WAV,
@@ -630,7 +633,8 @@ for the full table, including the rows where Frustbite is slower.
    in memory or atomically on disk (0.2.0).
 4. **Large files and CLI.** Streaming decode as a `Stream` of PCM chunks and a
    `frustbite info|waveform|convert|trim` command line tool.
-5. **Publishing.** First stable release with prebuilt binaries for all targets.
+5. **Publishing (done).** Releases with prebuilt binaries for all 12 native
+   targets, and `frustbite.wasm` on each GitHub Release.
 
 ## License
 

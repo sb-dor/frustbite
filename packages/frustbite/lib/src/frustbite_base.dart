@@ -330,9 +330,11 @@ final class Frustbite {
   /// before still returns the old [tags] and [cover] (its audio is unchanged,
   /// so decoding stays correct). Open a new one to see the new tags.
   ///
-  /// Throws as [writeTags] does, and [FrustbiteIoException] when a file
-  /// cannot be read or written (a missing file or folder, a read-only
-  /// destination). On web it throws [UnsupportedError]; use [writeTags].
+  /// Throws as [writeTags] does (an empty file is unknown data:
+  /// [UnsupportedFormatException]), [InvalidPathException] when [path] or
+  /// [to] is empty, and [FrustbiteIoException] when a file cannot be read or
+  /// written (a missing file or folder, a read-only destination). On web it
+  /// throws [UnsupportedError]; use [writeTags].
   static void writeTagsToFile(
     String path,
     AudioTags tags, {

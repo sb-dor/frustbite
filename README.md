@@ -63,8 +63,9 @@ More in [Why frustbite](packages/frustbite/README.md#why-frustbite).
 ## What it does not do
 
 frustbite does not play or record audio, and it writes WAV, FLAC and Opus but
-not MP3 or AAC (it does change the tags of MP3 and AAC files). For playback, hand the bytes from `toWav()` to a player package such as
-`audioplayers`, `just_audio` or `media_kit`. See
+not MP3 or AAC (it does change the tags of MP3 and AAC files). For playback,
+hand the bytes from `toWav()` to a player package such as `audioplayers`,
+`just_audio` or `media_kit`. See
 [What frustbite does not do](packages/frustbite/README.md#what-frustbite-does-not-do).
 
 WAV is sound with no compression: about 10 MB a minute, but it loses nothing

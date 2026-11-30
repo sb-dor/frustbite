@@ -23,8 +23,8 @@ older native library is refused.
   picture, and neither keeps them.
 - Formats: MP3 and AAC (ID3v2.4), MP4/M4A (`ilst`, `covr`), FLAC (Vorbis
   comments, `PICTURE`), Ogg Opus and Vorbis (Vorbis comments,
-  `METADATA_BLOCK_PICTURE`), WAV (ID3v2 and RIFF `INFO`, both created when
-  neither exists) and Opus in CAF (the `info` chunk, which Apple reads; no
+  `METADATA_BLOCK_PICTURE`), WAV (ID3v2 and RIFF `INFO`, both always written;
+  a missing one is created) and Opus in CAF (the `info` chunk, which Apple reads; no
   cover). Every tag already in a file gets the new values. Matroska/WebM
   throws `UnsupportedFormatException`.
 - Invalid tags throw `ArgumentError` before any native call: a string with
