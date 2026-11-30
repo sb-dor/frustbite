@@ -472,8 +472,13 @@ Frustbite.writeTagsToFile(
 - **The 11 fields are written exactly as given**, so a null field is removed
   from the file. Read, `copyWith`, write is the usual pattern. `copyWith`
   keeps a field for a null argument; to clear one, build a new `AudioTags`.
-- **Anything else in the file stays**: lyrics, ReplayGain, custom keys and the
-  audio itself. The decoded audio before and after is identical.
+- **What you do not change stays.** A field whose value equals what `tags`
+  reads from the file is left as it is, with every value it holds: a second
+  genre, the full date `2019-05-12` behind `year: 2019`. Items outside the 11
+  fields stay too: lyrics, ReplayGain, custom keys and comments with a
+  description (such as the iTunes gapless data `iTunSMPB`; `comment` is the
+  comment without a description). The decoded audio before and after is
+  identical.
 - **Cover**: `cover:` replaces the front cover and keeps other pictures (a
   back cover, a booklet); a file without a front cover gets one. `removeCover:
   true` removes every picture. With neither, the pictures stay as they are.
@@ -484,8 +489,9 @@ Frustbite.writeTagsToFile(
   file whole too. A symlink is followed (the
   link stays a link). A read-only destination is left alone and throws
   `FrustbiteIoException`. The rename makes a new file, so hard links to the old
-  one and its extended attributes are not carried over. An existing file at
-  `to:` is replaced, as `saveAs` does.
+  one, its extended attributes and its owner and group are not carried over:
+  the new file belongs to the user who writes it. An existing file at `to:` is
+  replaced, as `saveAs` does.
 - **Open `Frustbite` objects are not refreshed.** One opened on the file
   before the write still returns the old `tags` and `cover` (its audio is
   unchanged, so decoding stays correct). Open a new one to see the new tags.
@@ -510,7 +516,14 @@ the format's main tag is created when it is missing. In Opus CAF, frustbite
 writes the keys Apple uses (`title`, `artist`, `album`, `genre`, `comments`,
 `year`, `track number`), plus `album artist` and `disc number`, and keeps
 other keys. Apple reads them (`afinfo -i`, AVFoundation). CAF has no standard
-place for a picture, so `cover:` and `removeCover:` do nothing there.
+place for a picture, so `cover:` and `removeCover:` do nothing there. MP4
+stores a JPEG, PNG, GIF or BMP cover with its type; another type (WebP, TIFF)
+is stored untyped and reads back by its bytes.
+
+A FLAC file that also carries an ID3v2 tag (not standard, but some taggers add
+one) keeps that tag unchanged: lofty does not rewrite it. Its old values can
+still show through: a field removed from the Vorbis comments may still read
+from it, and `removeCover: true` leaves its picture.
 
 The format is detected from the first bytes. An MP3 that starts with other
 data before its first frame and has no ID3 tag needs
@@ -519,8 +532,11 @@ data before its first frame and has no ID3 tag needs
 Invalid input throws `ArgumentError` before any native work: a string with
 U+0000 (an empty or whitespace-only string counts as null), a `year` outside
 1 to 9999, a `track`, `trackTotal`, `disc` or `discTotal` outside 1 to 65535,
-an empty cover, a cover that is not `image/jpeg`, `image/png`, `image/gif` or
-`image/bmp`, or both `cover:` and `removeCover: true`. WebM, unknown data and
+an empty cover, a cover whose MIME type is neither `image/...` nor
+`application/octet-stream`, or both `cover:` and `removeCover: true`. Tags and
+a cover read from a file always pass: a value outside these ranges reads as
+null, and a cover of an unknown type reads as `application/octet-stream`.
+WebM, unknown data and
 an empty file throw `UnsupportedFormatException`; empty bytes passed to
 `writeTags`, and truncated or corrupt data of a recognised format, throw
 `DecodingException` (corrupt data whose first bytes are damaged is not

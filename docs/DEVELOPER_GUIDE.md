@@ -873,12 +873,15 @@ What happens inside:
    `UnsupportedFormat` (otherwise lofty would hunt for an MP3 frame sync and put ID3 on a WebM
    file). lofty writes the 11 fields into every tag in the file, creates the main tag when it is
    missing (for WAV both ID3v2 and RIFF INFO) and saves into a `Cursor<Vec<u8>>`. A null field is
-   removed; other items (lyrics, custom keys) stay.
+   removed. A field whose value equals what reading reports from that tag (`tags::fields_of`) is
+   left untouched with all its items (a second genre, a full date); items outside the 11 fields,
+   comments with a description (`iTunSMPB`) included, stay.
 3. `frustbite_write_tags_file` does the same on disk: it creates
-   `.<name>.frustbite-<hex>.tmp` next to the destination, copies the source into it, lets lofty
-   change it in place, syncs it and renames it over the destination. On an error the temporary
-   file is deleted and the original is untouched. Symlinks are resolved, a read-only destination
-   is an `IoError`.
+   `.<name>.frustbite-<hex>.tmp` (mode 0600 on unix) next to the destination, copies the source
+   into it, lets lofty change it in place, syncs it, gives it the source's permissions and
+   renames it over the destination. On an error the temporary file is deleted and the original
+   is untouched. Symlinks are resolved, a read-only destination is an `IoError`. The new file
+   belongs to the user who writes it (owner and group are not kept).
 4. Save time is just encode, then `frustbite_write_tags` on the result, in Dart.
 
 - **Formats:** MP3 and AAC get ID3v2.4, MP4/M4A `ilst` and `covr`, FLAC and Ogg Vorbis comments

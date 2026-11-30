@@ -371,12 +371,20 @@ adopted.
 ### T-B. The 11 fields are written exactly; nothing is copied at save time
 
 A retag writes the 11 fields of `AudioTags` as given, so a null field is
-removed; items outside them (lyrics, ReplayGain, custom keys) stay. At save
-time the file gets exactly the given tags and cover and nothing is copied from
-the sources: an edit may join several, and copying is one argument
-(`tags: song.tags, cover: song.cover`). `AudioTags` gains `copyWith` (a null
-argument keeps the value), `==` and `hashCode`. The showcase saves with the
-source's tags and cover. Status: adopted.
+removed. A field whose value equals what reading reports from a tag is left
+untouched in that tag, with all its items: extra values (`TCON` `Rock\0Pop`, a
+second Vorbis `GENRE`) and the full date behind an unchanged year (`TDRC`
+`2019-05-12`, Vorbis `DATE`, MP4 `©day`, CAF `year`); so read, `copyWith`,
+write changes only what was changed. Items outside the 11 fields (lyrics,
+ReplayGain, custom keys) stay, and so do described comments: `comment` is read
+and written only from comments without a description, because lofty maps every
+ID3v2 `COMM` frame to the comment key and the described ones (`iTunSMPB`
+gapless data, `iTunNORM`, MusicMatch) belong to other programs. At save time
+the file gets exactly the given tags and cover and nothing is copied from the
+sources: an edit may join several, and copying is one argument (`tags:
+song.tags, cover: song.cover`). `AudioTags` gains `copyWith` (a null argument
+keeps the value), `==` and `hashCode`. The showcase saves with the source's
+tags and cover. Status: adopted.
 
 ### T-C. Cover: keep, set or remove
 
@@ -392,9 +400,15 @@ adopted.
 
 Blank strings count as null; a string with U+0000 is rejected (it breaks RIFF
 `INFO` and CAF). `year` is 1 to 9999; `track`, `trackTotal`, `disc` and
-`discTotal` are 1 to 65535 (the MP4 limit). The cover must be non-empty and
-`image/jpeg`, `image/png`, `image/gif` or `image/bmp`, the types the reader
-reports. `writeTagsToFile` needs exactly one of `to` and `inPlace: true`, and
+`discTotal` are 1 to 65535 (the MP4 limit). The cover must be non-empty, of an
+`image/...` MIME type or `application/octet-stream`. The reader's output is
+always valid writer input, so `saveAs(..., tags: song.tags, cover: song.cover)`
+cannot fail validation: it reports null for a year above 9999 and a track or
+disc number or total above 65535 (as for 0), cuts text at a NUL, and sniffs an
+untyped cover as PNG, JPEG, GIF, BMP, WebP (`RIFF....WEBP`) or TIFF (`II*\0`,
+`MM\0*`), else `application/octet-stream`. MP4 stores a type code for JPEG,
+PNG, GIF and BMP only; another cover goes in untyped and reads back by its
+bytes. `writeTagsToFile` needs exactly one of `to` and `inPlace: true`, and
 `to` equal to `path` is rejected, pointing to `inPlace`. That comparison uses
 normalised absolute paths only (no `dart:io` on the web): a symlink or a
 different letter case is not detected, and the write then happens in place,
@@ -403,27 +417,33 @@ the strings it writes. Status: adopted.
 
 ### T-E. One tag flavour per format; every tag present is updated
 
-MP3 and AAC (ADTS) get ID3v2.4, MP4/M4A `ilst` and `covr`, FLAC Vorbis
-comments and a `PICTURE` block, and Ogg (Opus and Vorbis) Vorbis comments and
+MP3 and AAC (ADTS) get ID3v2.4, MP4/M4A `ilst` and `covr`, FLAC Vorbis comments
+and a `PICTURE` block, and Ogg (Opus and Vorbis) Vorbis comments and
 `METADATA_BLOCK_PICTURE`, all through `lofty` 0.25.5. In a file with several
 tags (ID3v1, ID3v2 and APE in one MP3) every tag present gets the fields, and
 the format's primary tag is created when missing, so no stale value survives in
 a secondary tag. WAV always gets both an ID3v2 `id3 ` chunk (which holds the
 cover) and RIFF `INFO`, a missing one created, because players differ in which
-they read. lofty is used only when the data starts with a known
-signature or an ID3v2 tag (or the hint says MP3 or ADTS): otherwise it searches
-for a frame sync and would put ID3 on WebM or random bytes. An MP3 with junk
-before its first frame and no ID3 tag therefore needs
-`format: AudioContainer.mp3`. Choosing the ID3 version or flavour was left out.
-Status: adopted.
+they read. lofty is used only when the data starts with a known signature or an
+ID3v2 tag (or the hint says MP3, ADTS or MP4): otherwise it searches for a
+frame sync and would put ID3 on WebM or random bytes. An MP3 with junk before
+its first frame and no ID3 tag therefore needs `format: AudioContainer.mp3`.
+(lofty 0.25.5 parses an MP4 only with `ftyp` first, so a hinted MP4 without it
+is a `DecodingError`.) An ID3v2 tag in a FLAC file is the exception to "every
+tag": lofty reads it but does not rewrite it, so its stale values stay, a field
+removed from the Vorbis comments may still read from it, and `removeCover`
+leaves its picture. The docs say so. Choosing the ID3 version or flavour was
+left out. Status: adopted.
 
 ### T-F. Opus in CAF: the `info` chunk, written by frustbite
 
 lofty has no CAF, so `caf_tags.rs` reads and writes the `info` chunk (`opus`
 feature). It maps `title`, `artist`, `album`, `genre`, `comments`, `year` and
-`track number` (`N` or `N/T`) to Apple's keys, plus `album artist` and
-`disc number` (`N` or `N/T`) as extra keys, and keeps foreign keys byte for
-byte. A spike on an `afconvert` file showed that
+`track number` (`N` or `N/T`) to Apple's keys, plus `album artist` and `disc
+number` (`N` or `N/T`) as extra keys, and keeps foreign keys byte for byte, as
+well as the entries of a field written back unchanged (T-B). An `info` chunk
+over 16 MB (lofty's default allocation limit) is not read (no tags) and not
+rewritten (`DecodingError`). A spike on an `afconvert` file showed that
 `AudioFileGetProperty(kAudioFilePropertyInfoDictionary)` and
 `AVURLAsset.loadMetadata` return every key, Cyrillic included, and that Apple
 reads only the first `info` chunk. So a write replaces the first chunk (later
@@ -443,9 +463,12 @@ same with the destination equal to the source. On an error the temporary file
 is removed and the destination is untouched. A symlink destination is resolved
 first, so the target is replaced and the link stays a link. A read-only
 destination (in place, or `to` an existing read-only file) is left alone with
-`IoError`; a copy of a read-only source works and keeps its mode. The rename
-makes a new file, so hard links and extended attributes are not carried over.
-Status: adopted.
+`IoError`; a copy of a read-only source works and keeps its mode. On unix the
+temporary file is created with mode 0600, so it is never more readable than the
+source; on Windows the read-only attribute of a temporary file whose rename
+failed is cleared so it can be removed. The rename makes a new file, so hard
+links, extended attributes and the owner and group are not carried over: the
+new file belongs to the user who writes it. Status: adopted.
 
 ### T-H. Bounded memory only where lofty gives it
 
@@ -467,12 +490,13 @@ would buy little. Documented on `writeTagsToFile`. Status: adopted.
 Matroska/WebM, unknown data and an empty file are `UnsupportedFormat` (the
 writer is picked by the first bytes, so corrupt data whose start is damaged
 lands here too); recognised input that cannot be parsed (truncated, hostile, or
-a lofty panic, caught as in reading) is `DecodingError`, as are empty bytes
-given to `writeTags` (checked in Dart); an empty path is `InvalidPath`; a lofty write failure on a parsed file is `EncodingError`;
-file system errors (missing source or folder, read-only destination, a failed
-rename) are `IoError`. No new error code. A 0-frame FLAC cannot be reopened by
-frustbite, tagged or not (the decoder limitation known since 0.1.0 stays).
-Status: adopted.
+a lofty panic while parsing, applying the fields or saving, caught as in
+reading) is `DecodingError`, as are empty bytes given to `writeTags` (checked
+in Dart); an empty path is `InvalidPath`; a lofty write failure on a parsed
+file is `EncodingError`; file system errors (missing source or folder,
+read-only destination, a failed rename) are `IoError`. No new error code. A
+0-frame FLAC cannot be reopened by frustbite, tagged or not (the decoder
+limitation known since 0.1.0 stays). Status: adopted.
 
 ### T-K. ABI version 4; 19 exports; no new features or dependencies
 

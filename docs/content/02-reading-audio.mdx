@@ -80,7 +80,11 @@ Rules:
 - **The 11 fields are written exactly as given**, so a `null` field is removed
   from the file. Read, `copyWith`, write is the usual pattern. `copyWith` keeps
   a field for a `null` argument; to clear one, build a new `AudioTags`.
-- **Items outside the 11 fields stay**: lyrics, ReplayGain, custom keys.
+- **What you do not change stays.** A field whose value equals what `tags`
+  reads from the file is left as it is, with every value it holds: a second
+  genre, the full date `2019-05-12` behind `year: 2019`. Items outside the 11
+  fields stay too: lyrics, ReplayGain, custom keys and comments with a
+  description (such as `iTunSMPB`; `comment` is the comment without one).
 - **Cover.** `cover` replaces the front cover and keeps the other pictures; a
   file without a front cover gets one. `removeCover: true` removes every
   picture. With neither, the pictures stay. Both together is an
@@ -112,7 +116,14 @@ missing. In Opus CAF, frustbite writes Apple's keys (`title`, `artist`,
 `album artist` and `disc number`, keeps every other key, and replaces the
 first `info` chunk or inserts one before `data`. Apple reads these tags
 (`afinfo -i`, AVFoundation). CAF has no standard place for a picture, so
-`cover` and `removeCover` do nothing there.
+`cover` and `removeCover` do nothing there. MP4 stores a JPEG, PNG, GIF or BMP
+cover with its type; another type (WebP, TIFF) is stored untyped and reads back
+by its bytes.
+
+A FLAC file that also carries an ID3v2 tag (not standard, but some taggers add
+one) keeps that tag unchanged: lofty does not rewrite it. Its old values can
+still show through: a field removed from the Vorbis comments may still read
+from it, and `removeCover: true` leaves its picture.
 
 ### Safety of the file forms
 
@@ -127,8 +138,10 @@ it was; a crash or a power cut midway leaves the old file whole too.
 - A read-only destination (in place, or `to` an existing read-only file) is
   left alone and throws `FrustbiteIoException`. A copy of a read-only source
   works and keeps the source's mode.
-- The rename makes a new file, so hard links to the old one and its extended
-  attributes are not carried over.
+- The rename makes a new file, so hard links to the old one, its extended
+  attributes and its owner and group are not carried over: the new file
+  belongs to the user who writes it. Until the source's permissions are
+  applied, the temporary file is readable by its owner only.
 
 **Open objects are not refreshed.** A `Frustbite` caches its tags and cover.
 One opened on a file before you rewrite it still returns the old tags (its
@@ -139,7 +152,7 @@ tags.
 
 | Error | When |
 | --- | --- |
-| `ArgumentError` | Before any native work: a string with U+0000 (an empty or whitespace-only string counts as `null`), `year` outside 1 to 9999, `track`, `trackTotal`, `disc` or `discTotal` outside 1 to 65535, an empty cover or one that is not `image/jpeg`, `image/png`, `image/gif` or `image/bmp`, `cover` with `removeCover`, or not exactly one of `to` and `inPlace: true`. |
+| `ArgumentError` | Before any native work: a string with U+0000 (an empty or whitespace-only string counts as `null`), `year` outside 1 to 9999, `track`, `trackTotal`, `disc` or `discTotal` outside 1 to 65535, an empty cover or one whose MIME type is neither `image/...` nor `application/octet-stream`, `cover` with `removeCover`, or not exactly one of `to` and `inPlace: true`. Tags and a cover read from a file always pass: out-of-range values read as `null`, an unknown cover type as `application/octet-stream`. |
 | `UnsupportedFormatException` | WebM/Matroska, data that is no known format, or an empty file. Corrupt data whose first bytes are damaged is not recognised, so it gives this too. |
 | `DecodingException` | Empty bytes passed to `writeTags`, or truncated or corrupt data of a recognised format. |
 | `EncodingException` | The tags cannot be written to a file that was parsed. |
