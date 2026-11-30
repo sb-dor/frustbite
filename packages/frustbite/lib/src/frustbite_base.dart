@@ -316,8 +316,10 @@ final class Frustbite {
   /// Rewrites the tags of the file at [path], as [writeTags] does, into the
   /// new file [to] or, with `inPlace: true`, into [path] itself. Exactly one
   /// of the two is needed; [to] naming [path] itself is an [ArgumentError]
-  /// (use `inPlace: true`). An existing file at [to] is replaced, as [saveAs]
-  /// does.
+  /// (use `inPlace: true`). The comparison is by normalised absolute path
+  /// only: a symlink or a different letter case naming [path] is not
+  /// detected, and the write then happens in place, atomically. An existing
+  /// file at [to] is replaced, as [saveAs] does.
   ///
   /// The result appears all at once: a temporary file is written next to
   /// the destination and renamed over it, so on an error the destination is

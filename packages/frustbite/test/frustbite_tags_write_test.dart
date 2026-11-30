@@ -24,6 +24,24 @@ Directory tempDir() {
   return dir;
 }
 
+/// [path] relative to the current directory (with `..` segments).
+String relativeToCurrent(String path) {
+  List<String> parts(String p) =>
+      File(p).absolute.uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  final from = parts(Directory.current.path);
+  final to = parts(path);
+  var common = 0;
+  while (common < from.length &&
+      common < to.length &&
+      from[common] == to[common]) {
+    common++;
+  }
+  return [
+    for (var i = common; i < from.length; i++) '..',
+    ...to.skip(common),
+  ].join(Platform.pathSeparator);
+}
+
 /// Copies the fixture [name] into [dir]; returns the copy's path.
 String copyFixture(Directory dir, String name) =>
     File('test/fixtures/$name').copySync('${dir.path}/$name').path;
@@ -335,12 +353,12 @@ void main() {
           reason: to,
         );
       }
-      // Relative against absolute: refused before any native call.
+      // Relative against absolute, on the temporary copy.
       expect(
         () => Frustbite.writeTagsToFile(
-          'test/fixtures/tone.flac',
+          relativeToCurrent(path),
           written,
-          to: '${Directory.current.path}/test/fixtures/tone.flac',
+          to: File(path).absolute.path,
         ),
         throwsArgumentError,
       );
@@ -569,8 +587,9 @@ void main() {
         expect(audio.tags, written, reason: name);
         expect(audio.info.totalFrames, 0, reason: name);
       }
-      // frustbite cannot open a 0-frame FLAC, tagged or not; the write
-      // itself succeeds and adds the tags.
+      // Known limitation: frustbite cannot open a 0-frame FLAC, tagged or
+      // not. The write itself succeeds and adds the tags. When opening empty
+      // FLAC is fixed, this fails: then check the tags and 0 frames as above.
       bool opens(Uint8List bytes) {
         try {
           Frustbite.fromMemory(bytes).dispose();
@@ -584,7 +603,8 @@ void main() {
       final tagged = empty.encode(const AudioOutput.flac(), tags: written);
       expect(String.fromCharCodes(tagged.take(4)), 'fLaC');
       expect(tagged.length, greaterThan(plain.length));
-      expect(opens(tagged), opens(plain));
+      expect(opens(plain), isFalse);
+      expect(opens(tagged), isFalse);
     });
 
     test('async forms', () async {
