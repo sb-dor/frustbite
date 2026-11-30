@@ -357,6 +357,69 @@ pub(crate) fn write_tags_in_file(
     }
 }
 
+/// Copies `src` to `dst` with the request's tags and cover applied. `src == dst` retags the file
+/// in place. The result appears all at once: the copy is written to a temporary file next to
+/// `dst`, synced, and renamed over it. On an error the temporary file is removed and `dst` stays
+/// as it was. The copy also covers `src == dst`, so the two paths need no comparison.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_tags_file(
+    src: &std::path::Path,
+    dst: &std::path::Path,
+    request: &TagRequest,
+) -> Result<(), Code> {
+    if src.as_os_str().is_empty() || dst.as_os_str().is_empty() {
+        return Err(Code::InvalidPath);
+    }
+    let name = dst.file_name().ok_or(Code::InvalidPath)?;
+    let folder = match dst.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => std::path::Path::new("."),
+    };
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(name);
+    tmp_name.push(format!(".frustbite-{}.tmp", random_hex()));
+    let tmp = folder.join(tmp_name);
+    let result = retag_copy(src, &tmp, request).and_then(|()| {
+        // Windows replaces an existing destination; elsewhere `rename` does too.
+        std::fs::rename(&tmp, dst).map_err(|_| Code::IoError)
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Copies `src` (with its permissions) to the new file `tmp`, retags it and syncs it to disk.
+#[cfg(not(target_arch = "wasm32"))]
+fn retag_copy(
+    src: &std::path::Path,
+    tmp: &std::path::Path,
+    request: &TagRequest,
+) -> Result<(), Code> {
+    std::fs::copy(src, tmp).map_err(|_| Code::IoError)?;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(tmp)
+        .map_err(|_| Code::IoError)?;
+    write_tags_in_file(&mut file, request)?;
+    file.sync_all().map_err(|_| Code::IoError)
+}
+
+/// 16 hex digits from the clock and a process-wide counter: distinct per call in a process.
+#[cfg(not(target_arch = "wasm32"))]
+fn random_hex() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    // Spreads the counter over all digits so that names made in one clock tick still differ.
+    let mixed = nanos ^ count.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    format!("{mixed:016x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1040,5 +1103,162 @@ mod tests {
             matches!(result, Err(Code::UnsupportedFormat | Code::DecodingError)),
             "{result:?}"
         );
+    }
+
+    /// A fresh folder in the temp folder, removed with everything in it on drop.
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("frustbite_tag_file_{}_{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn join(&self, name: &str) -> std::path::PathBuf {
+            self.0.join(name)
+        }
+
+        /// The folder's entries that look like leftover temporary files.
+        fn leftovers(&self) -> Vec<String> {
+            std::fs::read_dir(&self.0)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n.contains(".frustbite-"))
+                .collect()
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn file_to_new_file() {
+        let dir = TempDir::new("new");
+        let (src, dst) = (dir.join("src.mp3"), dir.join("dst.mp3"));
+        let input = fixture("tone.mp3");
+        std::fs::write(&src, &input).unwrap();
+        let request = request(full(), set_cover("image/png", PNG));
+        assert_eq!(write_tags_file(&src, &dst, &request), Ok(()));
+        assert_eq!(read_back(&std::fs::read(&dst).unwrap()).0, json_of(&full()));
+        assert!(std::fs::read(&src).unwrap() == input);
+        assert!(dir.leftovers().is_empty());
+    }
+
+    #[cfg(feature = "flac")]
+    #[test]
+    fn file_in_place() {
+        let dir = TempDir::new("in_place");
+        let path = dir.join("a.flac");
+        let input = fixture("tone.flac");
+        std::fs::write(&path, &input).unwrap();
+        let request = request(full(), CoverAction::Keep);
+        assert_eq!(write_tags_file(&path, &path, &request), Ok(()));
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(read_back(&bytes).0, json_of(&full()));
+        assert!(decode(&bytes).samples == decode(&input).samples);
+        assert!(dir.leftovers().is_empty());
+        // The same file through a different spelling of its path.
+        let alias = dir.join(".").join("a.flac");
+        assert_eq!(write_tags_file(&path, &alias, &request), Ok(()));
+        assert!(dir.leftovers().is_empty());
+    }
+
+    #[test]
+    fn file_replaces_existing_destination() {
+        let dir = TempDir::new("replace");
+        let (src, dst) = (dir.join("src.wav"), dir.join("dst.wav"));
+        std::fs::write(&src, fixture("tone.wav")).unwrap();
+        std::fs::write(&dst, b"something else").unwrap();
+        let request = request(full(), CoverAction::Keep);
+        assert_eq!(write_tags_file(&src, &dst, &request), Ok(()));
+        assert_eq!(read_back(&std::fs::read(&dst).unwrap()).0, json_of(&full()));
+        assert!(dir.leftovers().is_empty());
+    }
+
+    #[test]
+    fn file_failure_leaves_original() {
+        let dir = TempDir::new("failure");
+        for name in ["corrupt.bin", "tone.webm"] {
+            let path = dir.join(name);
+            let input = fixture(name);
+            std::fs::write(&path, &input).unwrap();
+            let result = write_tags_file(&path, &path, &request(full(), CoverAction::Keep));
+            assert!(result.is_err(), "{name}");
+            assert!(std::fs::read(&path).unwrap() == input, "{name}: changed");
+            assert!(dir.leftovers().is_empty(), "{name}: temporary file left");
+        }
+    }
+
+    #[test]
+    fn file_missing_source_and_folder() {
+        let dir = TempDir::new("missing");
+        let request = request(full(), CoverAction::Keep);
+        let dst = dir.join("dst.wav");
+        assert_eq!(
+            write_tags_file(&dir.join("nope.wav"), &dst, &request),
+            Err(Code::IoError)
+        );
+        assert!(!dst.exists());
+        let src = dir.join("src.wav");
+        std::fs::write(&src, fixture("tone.wav")).unwrap();
+        let gone = dir.join("gone").join("dst.wav");
+        assert_eq!(write_tags_file(&src, &gone, &request), Err(Code::IoError));
+        assert!(!dir.join("gone").exists());
+        let empty = std::path::Path::new("");
+        assert_eq!(
+            write_tags_file(empty, &dst, &request),
+            Err(Code::InvalidPath)
+        );
+        assert_eq!(
+            write_tags_file(&src, empty, &request),
+            Err(Code::InvalidPath)
+        );
+        assert!(dir.leftovers().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_keeps_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("mode");
+        let (src, dst) = (dir.join("src.wav"), dir.join("dst.wav"));
+        std::fs::write(&src, fixture("tone.wav")).unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let request = request(full(), CoverAction::Keep);
+        assert_eq!(write_tags_file(&src, &dst, &request), Ok(()));
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dst), 0o640);
+        assert_eq!(write_tags_file(&src, &src, &request), Ok(()));
+        assert_eq!(mode(&src), 0o640);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_read_only_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("read_only");
+        let path = dir.join("a.wav");
+        let input = fixture("tone.wav");
+        std::fs::write(&path, &input).unwrap();
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root ignores the mode: nothing to test then.
+        let probe = dir.join("probe");
+        if std::fs::write(&probe, b"").is_ok() {
+            return;
+        }
+        let result = write_tags_file(&path, &path, &request(full(), CoverAction::Keep));
+        assert_eq!(result, Err(Code::IoError));
+        assert!(std::fs::read(&path).unwrap() == input);
     }
 }
