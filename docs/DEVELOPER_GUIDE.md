@@ -283,7 +283,7 @@ on its own from `native/rust-toolchain.toml` as soon as you run `cargo` in the
 ```toml
 [package]
 name = "frustbite"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [lib]
@@ -625,7 +625,7 @@ hooks:
 ### 5.3. What is in the published package
 
 ```text
-frustbite-0.1.0 (on pub.dev)
+frustbite-0.2.0 (on pub.dev)
 ├─ lib/ hook/ …                 Dart code and the hook
 ├─ prebuilt/
 │  ├─ android-arm/libfrustbite.so

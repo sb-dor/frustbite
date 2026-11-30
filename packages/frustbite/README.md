@@ -162,7 +162,7 @@ plays audio with `audioplayers`; frustbite itself has no dependency on it.
 
 ```yaml
 dependencies:
-  frustbite: ^0.1.0
+  frustbite: ^0.2.0
 ```
 
 The package carries the prebuilt native library for every native target (12
@@ -551,7 +551,7 @@ Ogg and CAF into memory whole. Bounded memory for those comes with streaming.
 ## Web
 
 Download `frustbite.wasm` from the GitHub Release `frustbite-v<version>`
-matching the package version (for example `frustbite-v0.1.0`) and put it in the
+matching the package version (for example `frustbite-v0.2.0`) and put it in the
 web root, then initialize before first use:
 
 ```dart
