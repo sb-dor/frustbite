@@ -1,4 +1,4 @@
-//! Tags and cover art, read with `lofty`.
+//! Tags and cover art, read with `lofty` (CAF: from the `info` chunk, in `caf_tags.rs`).
 //!
 //! Unreadable or absent tags are not an error: they yield empty tags. Only a source that
 //! cannot be opened at all is an `IoError`.
@@ -18,21 +18,22 @@ use crate::error::FrustbiteErrorCode as Code;
 use crate::probe::{FrustbiteAudio, FrustbiteContainer};
 use crate::source::AudioSource;
 
-/// The JSON shape handed to Dart. Every key is always present; missing values are `null`.
-#[derive(Debug, Default, Serialize)]
+/// The tag fields frustbite reads and writes, and the JSON shape handed to Dart. Every key is
+/// always present; missing values are `null`.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Tags {
-    title: Option<String>,
-    artist: Option<String>,
-    album: Option<String>,
-    album_artist: Option<String>,
-    genre: Option<String>,
-    comment: Option<String>,
-    year: Option<u32>,
-    track: Option<u32>,
-    track_total: Option<u32>,
-    disc: Option<u32>,
-    disc_total: Option<u32>,
+pub(crate) struct TagFields {
+    pub(crate) title: Option<String>,
+    pub(crate) artist: Option<String>,
+    pub(crate) album: Option<String>,
+    pub(crate) album_artist: Option<String>,
+    pub(crate) genre: Option<String>,
+    pub(crate) comment: Option<String>,
+    pub(crate) year: Option<u32>,
+    pub(crate) track: Option<u32>,
+    pub(crate) track_total: Option<u32>,
+    pub(crate) disc: Option<u32>,
+    pub(crate) disc_total: Option<u32>,
 }
 
 /// Embedded cover art.
@@ -45,7 +46,7 @@ pub(crate) struct Cover {
 /// Everything one read of the file's metadata yields; cached on the handle.
 #[derive(Debug)]
 pub(crate) struct TagData {
-    /// UTF-8 JSON of `Tags`.
+    /// UTF-8 JSON of `TagFields`.
     pub(crate) json: Vec<u8>,
     pub(crate) cover: Option<Cover>,
 }
@@ -58,7 +59,7 @@ fn lofty_type(container: FrustbiteContainer) -> Option<FileType> {
         FrustbiteContainer::Wav => Some(FileType::Wav),
         FrustbiteContainer::Adts => Some(FileType::Aac),
         // Ogg could hold Vorbis or Opus (lofty tells them apart by content); Matroska and CAF
-        // are not supported by lofty (CAF has no tags here).
+        // are not supported by lofty (CAF tags are read from the `info` chunk instead).
         FrustbiteContainer::Ogg | FrustbiteContainer::Mkv | FrustbiteContainer::Caf => None,
     }
 }
@@ -143,7 +144,7 @@ fn extract(file: &TaggedFile) -> TagData {
     let tags = ordered_tags(file);
     let tags = tags.as_slice();
     let key = |key: ItemKey| move |tag: &Tag| tag.get_string(key).map(str::to_owned);
-    let parsed = Tags {
+    let parsed = TagFields {
         title: text(tags, |t| t.title().map(|s| s.into_owned())),
         artist: text(tags, |t| t.artist().map(|s| s.into_owned())),
         album: text(tags, |t| t.album().map(|s| s.into_owned())),
@@ -156,25 +157,51 @@ fn extract(file: &TaggedFile) -> TagData {
         disc: number(tags, |t| t.disk()),
         disc_total: number(tags, |t| t.disk_total()),
     };
+    tag_data(&parsed, cover(tags))
+}
+
+fn tag_data(fields: &TagFields, cover: Option<Cover>) -> TagData {
     TagData {
         // Serialising plain strings and integers cannot fail.
-        json: serde_json::to_vec(&parsed).unwrap_or_else(|_| b"{}".to_vec()),
-        cover: cover(tags),
+        json: serde_json::to_vec(fields).unwrap_or_else(|_| b"{}".to_vec()),
+        cover,
     }
 }
 
+/// Whether `reader` starts with the CAF magic; leaves it at the start.
+#[cfg(feature = "opus")]
+fn is_caf<R: Read + Seek>(reader: &mut R) -> bool {
+    let mut magic = [0u8; 4];
+    let caf = reader.read_exact(&mut magic).is_ok() && &magic == b"caff";
+    reader.rewind().is_ok() && caf
+}
+
+/// CAF tags come from the `info` chunk (`caf_tags.rs`; lofty has no CAF support), with no
+/// cover: CAF has no standard picture chunk. Everything else goes through lofty.
+fn read_from<R: Read + Seek>(reader: R, hint: Option<FrustbiteContainer>) -> TagData {
+    #[cfg(feature = "opus")]
+    let reader = {
+        let mut reader = reader;
+        if is_caf(&mut reader) {
+            let fields = crate::caf_tags::read_caf_tags(reader).unwrap_or_default();
+            return tag_data(&fields, None);
+        }
+        reader
+    };
+    read_tagged(reader, hint)
+        .as_ref()
+        .map(extract)
+        .unwrap_or_else(|| tag_data(&TagFields::default(), None))
+}
+
 fn read(source: &AudioSource, hint: Option<FrustbiteContainer>) -> Result<TagData, Code> {
-    let tagged = match source {
-        AudioSource::Memory(bytes) => read_tagged(Cursor::new(bytes.clone()), hint),
+    Ok(match source {
+        AudioSource::Memory(bytes) => read_from(Cursor::new(bytes.clone()), hint),
         AudioSource::File(path) => {
             let file = File::open(path).map_err(|_| Code::IoError)?;
-            read_tagged(BufReader::new(file), hint)
+            read_from(BufReader::new(file), hint)
         }
-    };
-    Ok(tagged.as_ref().map(extract).unwrap_or_else(|| TagData {
-        json: serde_json::to_vec(&Tags::default()).unwrap_or_else(|_| b"{}".to_vec()),
-        cover: None,
-    }))
+    })
 }
 
 impl FrustbiteAudio {
@@ -247,6 +274,44 @@ mod tests {
         let object = tags.as_object().unwrap();
         assert_eq!(object.len(), 11);
         assert!(object.values().all(serde_json::Value::is_null), "{tags}");
+    }
+
+    #[cfg(feature = "opus")]
+    #[test]
+    fn tags_caf_read() {
+        let bytes = crate::caf_tags::tests::tagged_caf();
+        let audio = FrustbiteAudio::open_memory(&bytes, None).unwrap();
+        let tags = json(&audio);
+        let expected = serde_json::json!({
+            "title": "Голосовое 1 🎙",
+            "artist": "frustbite",
+            "album": "Voice notes",
+            "albumArtist": "Various",
+            "genre": "Speech",
+            "comment": "recorded on a phone",
+            "year": 2026,
+            "track": 3,
+            "trackTotal": 12,
+            "disc": 1,
+            "discTotal": 2,
+        });
+        assert_eq!(tags, expected);
+        assert!(audio.tag_data().unwrap().cover.is_none());
+
+        // Untagged CAFs (no `info` chunk, or one with foreign keys only) give 11 nulls.
+        let plain = crate::caf_tags::tests::our_caf();
+        let untagged = [
+            FrustbiteAudio::open_memory(&plain, None).unwrap(),
+            open("tone_apple.caf"),
+            open("tone_apple_open.caf"),
+        ];
+        for audio in untagged {
+            let tags = json(&audio);
+            let object = tags.as_object().unwrap();
+            assert_eq!(object.len(), 11);
+            assert!(object.values().all(serde_json::Value::is_null), "{tags}");
+            assert!(audio.tag_data().unwrap().cover.is_none());
+        }
     }
 
     #[cfg(feature = "mp3")]

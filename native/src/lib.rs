@@ -3,6 +3,8 @@
 #[cfg(feature = "opus")]
 mod caf;
 #[cfg(feature = "opus")]
+mod caf_tags;
+#[cfg(feature = "opus")]
 mod caf_view;
 mod codecs;
 pub mod decode;

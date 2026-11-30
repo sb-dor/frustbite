@@ -101,8 +101,18 @@ ff "${SRC[@]}" "${TAGS[@]}" -metadata METADATA_BLOCK_PICTURE="$PIC_B64" -ar 4800
 if [[ "$(uname)" == Darwin ]]; then
   afconvert -f caff -d opus@48000 -b 32000 -c 1 tone.wav tone_apple.caf
   afconvert -f caff -d opus@16000 -b 24000 -c 1 tone.wav tone_apple_16k.caf
+  # tone_apple.caf with its `data` chunk size set to -1 (unknown, as while recording).
+  python3 -I -c '
+import struct
+d = bytearray(open("tone_apple.caf", "rb").read())
+at = 8
+while d[at:at + 4] != b"data":
+    at += 12 + struct.unpack(">q", d[at + 4:at + 12])[0]
+d[at + 4:at + 12] = struct.pack(">q", -1)
+open("tone_apple_open.caf", "wb").write(d)
+'
 else
-  echo "skipping tone_apple.caf and tone_apple_16k.caf: afconvert needs macOS" >&2
+  echo "skipping tone_apple.caf, tone_apple_16k.caf and tone_apple_open.caf: afconvert needs macOS" >&2
 fi
 # ios_recorder.caf is not generated here: it was recorded with AVAudioRecorder on the iOS
 # simulator (see test/fixtures/README.md) and is kept as recorded.

@@ -29,6 +29,7 @@ encoder (`vorbis -strict -2`) is used when `libvorbis` is missing.
 | `tone.webm` | Opus in WebM, no duration in the header (like MediaRecorder) |
 | `tone_apple.caf` | Opus in CAF made by macOS `afconvert` from `tone.wav`: mono, 32 kbps, 48 kHz; 144000 valid frames, 312 priming, 648 remainder |
 | `tone_apple_16k.caf` | same, made with `afconvert -d opus@16000 -b 24000`: `desc` rate 16 kHz, so the packet table counts 16 kHz frames (48000 valid, 104 priming, 216 remainder); decodes to 144000 frames at 48 kHz |
+| `tone_apple_open.caf` | `tone_apple.caf` with its `data` chunk size set to -1 (unknown, as in a file still being recorded); made by a small Python snippet in `generate_fixtures.sh` |
 | `ios_recorder.caf` | Opus in CAF recorded by `AVAudioRecorder` on the iOS 26.5 simulator (`kAudioFormatOpus`, 48 kHz, mono, 32 kbps target (27.6 kbps measured), 2 s of the simulator's silent input): no `chan` chunk, priming 0, a large `free` chunk before `data`, edit count 1; 96000 valid frames. Not made by `generate_fixtures.sh` (it needs an iOS app context); kept as recorded |
 | `click.wav` | 50 ms, mono, 44.1 kHz |
 | `silence.flac` | 1.0 s digital silence |
@@ -41,4 +42,4 @@ Tagged files carry title `frustbite tone`, artist `frustbite`, album
 `fixtures`, year 2026, track 1/1, genre `Test`. MP3, M4A, FLAC, Ogg Vorbis
 and Opus also carry a 64x64 blue PNG cover (attached picture; for Ogg/Opus a
 `METADATA_BLOCK_PICTURE` Vorbis comment). `tone_he.m4a`, `tone_alac.m4a`,
-`tone_vbr_noxing.mp3`, `tone.aac`, `tone.webm`, `tone_apple.caf`, `tone_apple_16k.caf` and `ios_recorder.caf` are untagged.
+`tone_vbr_noxing.mp3`, `tone.aac`, `tone.webm`, `tone_apple.caf`, `tone_apple_16k.caf`, `tone_apple_open.caf` and `ios_recorder.caf` are untagged.
