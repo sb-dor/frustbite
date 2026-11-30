@@ -363,6 +363,8 @@ pub(crate) fn write_tags_in_file(
 /// is removed and `dst` stays as it was. The same path covers `src == dst`, so the two paths need
 /// no comparison.
 ///
+/// An existing read-only `dst` (also when `src == dst`) is left alone: `IoError`.
+///
 /// A rename replaces the file, so hard links to the old `dst` and its extended attributes are not
 /// carried over. A `dst` that is a symlink is resolved first: the target is replaced and the link
 /// stays a link to it.
@@ -383,6 +385,10 @@ pub(crate) fn write_tags_file(
     } else {
         dst
     };
+    // A read-only destination is the user's protection: leave it alone, as a plain write would.
+    if std::fs::metadata(dst).is_ok_and(|m| m.permissions().readonly()) {
+        return Err(Code::IoError);
+    }
     let name = dst.file_name().ok_or(Code::InvalidPath)?;
     let folder = match dst.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -1335,6 +1341,26 @@ mod tests {
         let mode = std::fs::metadata(&dst).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o444);
         assert_eq!(read_back(&std::fs::read(&dst).unwrap()).0, json_of(&full()));
+        assert!(dir.leftovers().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_read_only_destination_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("read_only_dst");
+        let (src, dst) = (dir.join("src.wav"), dir.join("dst.wav"));
+        let input = fixture("tone.wav");
+        std::fs::write(&src, &input).unwrap();
+        std::fs::write(&dst, b"keep me").unwrap();
+        let read_only = std::fs::Permissions::from_mode(0o444);
+        std::fs::set_permissions(&dst, read_only.clone()).unwrap();
+        let request = request(full(), CoverAction::Keep);
+        assert_eq!(write_tags_file(&src, &dst, &request), Err(Code::IoError));
+        assert_eq!(std::fs::read(&dst).unwrap(), b"keep me");
+        std::fs::set_permissions(&src, read_only).unwrap();
+        assert_eq!(write_tags_file(&src, &src, &request), Err(Code::IoError));
+        assert!(std::fs::read(&src).unwrap() == input);
         assert!(dir.leftovers().is_empty());
     }
 }
