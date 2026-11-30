@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:frustbite/frustbite.dart';
 import 'package:showcase/main.dart';
 import 'package:showcase/playback.dart';
 
@@ -158,6 +160,19 @@ void main() {
     expect(mime, 'audio/x-caf');
     expect(ascii.decode(bytes.sublist(0, 4)), 'caff');
   });
+
+  for (final format in ['FLAC', 'Opus voice (CAF)']) {
+    testWidgets('$format saved from the editor carries the source tags', (tester) async {
+      final source = Frustbite.fromMemory(File('assets/demo.mp3').readAsBytesSync());
+      addTearDown(source.dispose);
+      expect(source.tags.title, isNotNull, reason: 'demo.mp3 should be tagged');
+
+      final (_, bytes, _) = await saveAs(tester, format);
+      final saved = Frustbite.fromMemory(bytes);
+      addTearDown(saved.dispose);
+      expect(saved.tags, source.tags);
+    });
+  }
 
   testWidgets('plays the source as WAV', (tester) async {
     final playback = _FakePlayback();

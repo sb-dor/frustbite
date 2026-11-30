@@ -33,7 +33,8 @@ String formatTime(Duration d) {
 }
 
 /// Edits [source] with frustbite's pipeline, plays the source and the result,
-/// and saves the result as WAV, FLAC or Opus. [source] stays owned by the caller.
+/// and saves the result as WAV, FLAC or Opus with the source's tags and cover.
+/// [source] stays owned by the caller.
 class EditorPage extends StatefulWidget {
   const EditorPage({
     super.key,
@@ -226,7 +227,11 @@ class _EditorPageState extends State<EditorPage> {
 
   Future<void> _save() => _run(() async {
     final output = _output;
-    final bytes = await _result!.audio.encodeAsync(output);
+    final bytes = await _result!.audio.encodeAsync(
+      output,
+      tags: widget.source.tags,
+      cover: widget.source.cover,
+    );
     final dot = widget.name.lastIndexOf('.');
     final base = dot > 0 ? widget.name.substring(0, dot) : widget.name;
     final fileName = '$base-edited.${output.fileExtension}';
