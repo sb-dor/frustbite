@@ -200,38 +200,90 @@ final class AudioEdit {
   /// Runs the edit and encodes the result in [output]'s format (WAV, FLAC or
   /// Opus), without creating an intermediate [Frustbite].
   ///
-  /// Throws [ArgumentError] when [output]'s settings are out of range,
-  /// [EncodingException] when an encoder fails and
+  /// The file gets exactly [tags] and [cover]; null means none, and nothing
+  /// is copied from the sources (pass `tags: audio.tags, cover: audio.cover`
+  /// to keep them). Opus in CAF stores no cover: [cover] is then ignored. With
+  /// both null the bytes are those of a plain encode.
+  ///
+  /// Throws [ArgumentError] when [output]'s settings are out of range or a
+  /// tag value is invalid (see [Frustbite.writeTags]), before anything is
+  /// decoded; [EncodingException] when an encoder fails and
   /// [UnsupportedFormatException] when the format is not enabled in this build
   /// or the output has more channels than Opus allows.
-  Uint8List encode(AudioOutput output) {
+  Uint8List encode(AudioOutput output, {AudioTags? tags, AudioCover? cover}) {
     final json = _outputJson(output);
+    final request = _tagsRequest(output, tags, cover);
     _checkSources();
-    return _source._backend.renderEncoded(_backends, _json, json);
+    final bytes = _source._backend.renderEncoded(_backends, _json, json);
+    return request == null
+        ? bytes
+        : BackendAudio.writeTags(bytes, request, cover?.data);
   }
 
   /// Like [encode], on a background isolate (on web: in a later event-loop
   /// turn).
-  Future<Uint8List> encodeAsync(AudioOutput output) async {
+  Future<Uint8List> encodeAsync(
+    AudioOutput output, {
+    AudioTags? tags,
+    AudioCover? cover,
+  }) async {
     final json = _outputJson(output);
-    return _busy(
+    final request = _tagsRequest(output, tags, cover);
+    final bytes = await _busy(
       () => _source._backend.renderEncodedAsync(_backends, _json, json),
     );
+    return request == null
+        ? bytes
+        : BackendAudio.writeTagsAsync(bytes, request, cover?.data);
   }
 
   /// Runs the edit and writes the result to [path] in [output]'s format,
-  /// replacing any file there. The extension of [path] is not looked at; see
-  /// [AudioOutput.fileExtension]. Throws [FrustbiteIoException] when the file
-  /// cannot be written. On web it throws [UnsupportedError]; use [encode].
-  void saveAs(String path, AudioOutput output) {
+  /// replacing any file there, with [tags] and [cover] as for [encode]. The
+  /// extension of [path] is not looked at; see [AudioOutput.fileExtension].
+  /// Throws [FrustbiteIoException] when the file cannot be written. On web it
+  /// throws [UnsupportedError]; use [encode].
+  void saveAs(
+    String path,
+    AudioOutput output, {
+    AudioTags? tags,
+    AudioCover? cover,
+  }) {
     BackendAudio.ensureSaveSupported();
-    BackendAudio.writeFile(path, encode(output));
+    BackendAudio.writeFile(path, encode(output, tags: tags, cover: cover));
   }
 
   /// Like [saveAs], encoding on a background isolate.
-  Future<void> saveAsAsync(String path, AudioOutput output) async {
+  Future<void> saveAsAsync(
+    String path,
+    AudioOutput output, {
+    AudioTags? tags,
+    AudioCover? cover,
+  }) async {
     BackendAudio.ensureSaveSupported();
-    await BackendAudio.writeFileAsync(path, await encodeAsync(output));
+    await BackendAudio.writeFileAsync(
+      path,
+      await encodeAsync(output, tags: tags, cover: cover),
+    );
+  }
+
+  /// The tag request for a save-time write, or null when [tags] and [cover]
+  /// are both null (no write). The container hint is [output]'s.
+  static Uint8List? _tagsRequest(
+    AudioOutput output,
+    AudioTags? tags,
+    AudioCover? cover,
+  ) {
+    if (tags == null && cover == null) return null;
+    return tagsRequestJson(
+      tags ?? AudioTags.empty,
+      cover: cover,
+      format: switch (output) {
+        WavOutput() => AudioContainer.wav,
+        FlacOutput() => AudioContainer.flac,
+        OpusOutput(container: OpusContainer.ogg) => AudioContainer.ogg,
+        OpusOutput(container: OpusContainer.caf) => AudioContainer.caf,
+      },
+    );
   }
 
   static Uint8List _outputJson(AudioOutput output) =>
