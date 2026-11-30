@@ -10,12 +10,14 @@
 </p>
 
 **Read and edit audio from pure Dart: info, tags, cover art, waveforms, PCM,
-and a lazy editing pipeline with WAV, FLAC and Opus output, powered by a Rust core through FFI
-and WebAssembly.**
+a lazy editing pipeline with WAV, FLAC and Opus output, and tag writing,
+powered by a Rust core through FFI and WebAssembly.**
 
 - Decodes MP3, AAC-LC (M4A, ADTS), ALAC, FLAC, Vorbis, Opus and WAV
 - Waveforms (peak or RMS) with bounded memory, even for hour-long files
-- Tags and embedded cover art
+- Tags and embedded cover art, read and written: into the files frustbite
+  encodes, and into existing MP3, M4A, AAC, FLAC, Ogg, WAV and Opus CAF files
+  without re-encoding (`writeTags`, `writeTagsToFile`, atomic in place)
 - Editing in one native call: trim, join with crossfades, mix, fade, normalize,
   resample, mono/stereo, silence trimming and detection
 - Encoding: save as WAV (16/24-bit or float), FLAC or Opus (Ogg or CAF), with
@@ -49,6 +51,7 @@ use it for:
 
 - waveforms and durations of voice messages;
 - tags, cover art and seek-bar waveforms in podcast and music apps;
+- fixing the tags and cover of a music library without re-encoding;
 - the 16 kHz mono WAV that speech recognition models such as Whisper expect;
 - trimming, fades and normalization before an upload, or ringtones;
 - audio editors: joins with crossfades, mixing, silence removal;
@@ -60,7 +63,7 @@ More in [Why frustbite](packages/frustbite/README.md#why-frustbite).
 ## What it does not do
 
 frustbite does not play or record audio, and it writes WAV, FLAC and Opus but
-not MP3 or AAC. For playback, hand the bytes from `toWav()` to a player package such as
+not MP3 or AAC (it does change the tags of MP3 and AAC files). For playback, hand the bytes from `toWav()` to a player package such as
 `audioplayers`, `just_audio` or `media_kit`. See
 [What frustbite does not do](packages/frustbite/README.md#what-frustbite-does-not-do).
 
@@ -77,8 +80,8 @@ license. What each format is and why, in
 The [Flutter showcase](packages/showcase/README.md), pictured at the top, opens
 an audio file or a bundled sample and shows its stream info, tags, cover art and
 waveform. Its editor trims, fades, normalizes, resamples and converts to mono,
-plays the source and the result, and saves the result as WAV, FLAC or Opus.
-Playback in the
+plays the source and the result, and saves the result as WAV, FLAC or Opus
+with the source's tags and cover. Playback in the
 showcase uses `audioplayers`; the frustbite package does not depend on it.
 
 ## Benchmarks

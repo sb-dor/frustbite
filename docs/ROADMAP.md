@@ -1,8 +1,9 @@
 # Roadmap
 
 Stage 1 (reading), distribution v2 (version 0.0.2: bundled prebuilt
-libraries, offline hermetic builds), stage 2 (editing, version 0.0.3) and the
-encoders of stage 3 (version 0.1.0) are done. The rulings behind them are in
+libraries, offline hermetic builds), stage 2 (editing, version 0.0.3), stage 3
+(writing: the encoders in version 0.1.0, tag writing in 0.2.0) and stage 5
+(publishing) are done. The rulings behind them are in
 [DECISIONS.md](DECISIONS.md). Each stage ends in a working state, with tests
 green on every CI target.
 
@@ -20,19 +21,26 @@ Follow-ups left for later: loudness normalization (`normalizeLoudness`, LUFS),
 `reverse`, `pad`, channel selection, and streaming edits for large files
 (stage 4).
 
-### Stage 3: Writing
+### Stage 3: Writing (done, 0.1.0 and 0.2.0)
 
 **Encoders (done, 0.1.0).** FLAC (libflac-rs) and Opus (opus-pure, in Ogg
 or CAF) with `encode` and `saveAs`, an `AudioOutput` for the settings, voice and
 music presets, and Opus in CAF for iPhone (W-A to W-H in DECISIONS). Error code
 7 is `EncodingError`; ABI version 3.
 
-**Tag writing (open).** Tags are rewritten through `lofty`, and the result
-goes to a **new** file by default (`writeTags(tags, to: path)`). Changing the
-source file needs an explicit `inPlace: true`, which writes a temporary file and
-replaces the original atomically, so a failure never damages the user's data.
-Encoded files carry no tags until then. MP3 and AAC output stay out until a
-pure-Rust encoder with a fitting license exists.
+**Tag writing (done, 0.2.0).** `encode` and `saveAs` take `tags` and `cover`;
+`Frustbite.writeTags` retags bytes (the web included) and
+`Frustbite.writeTagsToFile` retags a file into a new one (`to:`) or in place
+(`inPlace: true`, through a temporary file renamed over the original, so a
+failure never damages the user's data). MP3, AAC, MP4/M4A, FLAC, Ogg, WAV and
+Opus in CAF are written, through `lofty` and, for CAF, an own `info` chunk
+writer that Apple reads. ABI version 4 (T-A to T-K in DECISIONS). MP3 and AAC
+output stay out until a pure-Rust encoder with a fitting license exists.
+
+Follow-ups left for later: bounded-memory retagging of MP4/M4A, WAV and Ogg
+(lofty reads them into memory; own streaming writers belong with stage 4, T-H),
+and reopening a 0-frame FLAC (frustbite writes a valid file, tagged or not, but
+its decoder rejects it).
 
 ### Stage 4: Large files and CLI
 
@@ -40,13 +48,12 @@ Streaming decode as a `Stream` of PCM chunks, a `frustbite info|waveform|convert
 command line tool, and docs for every section. The CLI is installed with a
 command (see the `dart compile exe` item below).
 
-### Stage 5: Publishing
+### Stage 5: Publishing (done)
 
-First release of the binaries, `dart pub publish --dry-run`, and the publish to
-pub.dev, with the author's confirmation. The package can be published earlier,
-after stage 1, if the author wants it. The release chain (tag
-`frustbite-v<version>`, staged package, manual publish) already exists; see
-CONTRIBUTING.
+The package is on pub.dev with the prebuilt libraries of all 12 targets,
+released through the chain in CONTRIBUTING (tag `frustbite-v<version>`, CI
+builds and stages the package, manual publish); 0.0.4 to 0.1.0 went out this
+way.
 
 ## Open items
 
@@ -58,20 +65,14 @@ CONTRIBUTING.
 - **Android minimum below API 30.** The NDK pin and the 16 KB alignment set
   API 30 today (R27). Lowering it needs a CI verification that the libraries
   load on an older emulator image.
-- **First real CI run of the new release chain.** The Windows branch of
-  `verify_native.sh` (no VC++ runtime import) and the zig / cargo-zigbuild
-  install on the Linux runners have not run on real runners yet; the first
-  pull request run will show them.
 - **A `dart compile exe` path.** `dart compile exe` cannot use packages with
   build hooks. Stage 4's CLI gets an install command (as ws does with
   `dart run ws:install`) that builds the executable with the hook's output.
 - **Per-OS user-define docs polish.** The per-OS `source` map is documented
   with one example; add examples for CI (a Linux runner that builds, desktop
   that uses the bundled library).
-- **Dependency bumps.** Open Dependabot PR #2 bumps `blume` from 1.6.1 to 2.2.7
-  in `docs/`, a major version that needs a docs build check. The
-  `cupertino_icons` 2.0.0 bump is merged. `symphonia`, `symphonia-core` and
-  `opus-pure` stay pinned on purpose (R13, R14). PR #4 (hashes for 0.0.1) is
-  superseded by D-B and should be closed.
+- **Pinned dependencies.** `symphonia`, `symphonia-core` and `opus-pure` stay
+  pinned on purpose (R13, R14); a bump needs the manual check those rulings
+  describe.
 - **iOS privacy manifest.** Re-run `nm -u` on the iOS libraries when the Rust
   dependencies change (D-K).

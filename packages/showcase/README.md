@@ -5,7 +5,8 @@ and see its codec info, tags, cover art and a waveform. **Edit** opens the
 editor: drag the handles on the waveform to trim, add fades, trim silence,
 convert to mono, resample or normalize, then **Apply** to see the result. Play
 the source and the result, and save the result as a 16-bit, 24-bit or float
-WAV, as FLAC, or as Opus (voice or music preset, in Ogg or CAF).
+WAV, as FLAC, or as Opus (voice or music preset, in Ogg or CAF), with the
+source's tags and cover.
 
 frustbite does not play audio, so the app plays the WAV bytes from `toWav()`
 with [`audioplayers`](https://pub.dev/packages/audioplayers). That dependency

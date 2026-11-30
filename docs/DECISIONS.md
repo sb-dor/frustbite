@@ -3,8 +3,9 @@
 The rulings that shaped frustbite, with their status. Stage 1 rulings (R1 to
 R27) were made while building the reading stage; the distribution rulings (D-A
 to D-L, plus two deviations) came with distribution v2 (version 0.0.2). The editing
-rulings (E-A to E-H) came with stage 2, and the encoding rulings (W-A to W-H)
-with the FLAC and Opus encoders of stage 3.
+rulings (E-A to E-H) came with stage 2, the encoding rulings (W-A to W-H)
+with the FLAC and Opus encoders of stage 3, and the tag writing rulings (T-A to
+T-K) with the second half of stage 3.
 
 Status: **adopted** (in force), **superseded** (replaced by a later entry),
 **lifted** (the restriction no longer applies).
@@ -344,3 +345,142 @@ the `opus` feature also enables the encoder and CAF, so there are no new
 feature names; a build without a feature gives `UnsupportedFormat` for that
 output. Each native library grows by about 0.4 MB. Encoding works in memory;
 streaming is stage 4. Status: adopted.
+
+## Stage 3 rulings (tag writing)
+
+The design is in
+[superpowers/specs/2026-11-30-tag-writing-design.md](superpowers/specs/2026-11-30-tag-writing-design.md).
+The author delegated every technical choice; these are the builder's calls.
+
+### T-A. Tags at save time, and retagging in memory and on disk
+
+`encode`, `encodeAsync`, `saveAs` and `saveAsAsync` (on `Frustbite` and
+`AudioEdit`) take optional `tags` and `cover`. Existing files are retagged with
+`Frustbite.writeTags(bytes, tags, {cover, removeCover, format})`, which returns
+new bytes and works on the web, and
+`Frustbite.writeTagsToFile(path, tags, {to, inPlace, cover, removeCover, format})`,
+which writes a new file (`to`) or the file itself (`inPlace: true`); each has
+an async form. The file forms throw `UnsupportedError` on the web, as `saveAs`
+does. The file work happens in Rust (`frustbite_write_tags_file`), so the file
+never passes through Dart memory, and MP3, AAC and FLAC are not read whole at
+all. Rejected: tags at save time only (apps
+could not fix the files users already have), and file forms that read the file
+into Dart and call the bytes form (the file size in memory twice). Status:
+adopted.
+
+### T-B. The 11 fields are written exactly; nothing is copied at save time
+
+A retag writes the 11 fields of `AudioTags` as given, so a null field is
+removed; items outside them (lyrics, ReplayGain, custom keys) stay. At save
+time the file gets exactly the given tags and cover and nothing is copied from
+the sources: an edit may join several, and copying is one argument
+(`tags: song.tags, cover: song.cover`). `AudioTags` gains `copyWith` (a null
+argument keeps the value), `==` and `hashCode`. The showcase saves with the
+source's tags and cover. Status: adopted.
+
+### T-C. Cover: keep, set or remove
+
+With neither `cover` nor `removeCover` the pictures stay. `cover` replaces the
+first front cover (further front covers go) and keeps other pictures; a tag
+without a front cover gets one added. MP4 pictures have no type, so there the
+first picture is replaced. `removeCover: true` removes every picture. Both
+together is an `ArgumentError`. Only the front cover is managed: a cover is
+large, and keeping it by default spares callers from passing it back. Status:
+adopted.
+
+### T-D. Validation in Dart, before any native call
+
+Blank strings count as null; a string with U+0000 is rejected (it breaks RIFF
+`INFO` and CAF). `year` is 1 to 9999; `track`, `trackTotal`, `disc` and
+`discTotal` are 1 to 65535 (the MP4 limit). The cover must be non-empty and
+`image/jpeg`, `image/png`, `image/gif` or `image/bmp`, the types the reader
+reports. `writeTagsToFile` needs exactly one of `to` and `inPlace: true`, and
+`to` equal to `path` is rejected, pointing to `inPlace`. That comparison uses
+normalised absolute paths only (no `dart:io` on the web): a symlink or a
+different letter case is not detected, and the write then happens in place,
+still atomically. Rust checks the request again (`InvalidParameter`) and trims
+the strings it writes. Status: adopted.
+
+### T-E. One tag flavour per format; every tag present is updated
+
+MP3 and AAC (ADTS) get ID3v2.4, MP4/M4A `ilst` and `covr`, FLAC Vorbis
+comments and a `PICTURE` block, and Ogg (Opus and Vorbis) Vorbis comments and
+`METADATA_BLOCK_PICTURE`, all through `lofty` 0.25.5. In a file with several
+tags (ID3v1, ID3v2 and APE in one MP3) every tag present gets the fields, and
+the format's primary tag is created when missing, so no stale value survives in
+a secondary tag. WAV gets both an ID3v2 `id3 ` chunk (which holds the cover)
+and RIFF `INFO`, both created when neither exists, because players differ in
+which they read. lofty is used only when the data starts with a known
+signature or an ID3v2 tag (or the hint says MP3 or ADTS): otherwise it searches
+for a frame sync and would put ID3 on WebM or random bytes. An MP3 with junk
+before its first frame and no ID3 tag therefore needs
+`format: AudioContainer.mp3`. Choosing the ID3 version or flavour was left out.
+Status: adopted.
+
+### T-F. Opus in CAF: the `info` chunk, written by frustbite
+
+lofty has no CAF, so `caf_tags.rs` reads and writes the `info` chunk (`opus`
+feature). It maps `title`, `artist`, `album`, `genre`, `comments`, `year` and
+`track number` (`N` or `N/T`) to Apple's keys, plus `album artist` and
+`disc number` (`N` or `N/T`) as extra keys, and keeps foreign keys byte for
+byte. A spike on an `afconvert` file showed that
+`AudioFileGetProperty(kAudioFilePropertyInfoDictionary)` and
+`AVURLAsset.loadMetadata` return every key, Cyrillic included, and that Apple
+reads only the first `info` chunk. So a write replaces the first chunk (later
+ones are dropped) or inserts one before `data`, which keeps a `data` chunk of
+unknown size last. CAF has no standard picture chunk, so `cover` and
+`removeCover` do nothing there. Reading CAF tags is new; `cover` stays null. A
+macOS test reads the written tags back with `afinfo -i`. Track and disc numbers
+of 0 now read as null in every format, as a year of 0 already did. Status:
+adopted.
+
+### T-G. The file form is atomic
+
+`writeTagsToFile` creates `.<name>.frustbite-<16 hex>.tmp` exclusively in the
+destination's folder, copies the source into it, retags it, syncs it, gives it
+the source's permissions and renames it over the destination; `inPlace` is the
+same with the destination equal to the source. On an error the temporary file
+is removed and the destination is untouched. A symlink destination is resolved
+first, so the target is replaced and the link stays a link. A read-only
+destination (in place, or `to` an existing read-only file) is left alone with
+`IoError`; a copy of a read-only source works and keeps its mode. The rename
+makes a new file, so hard links and extended attributes are not carried over.
+Status: adopted.
+
+### T-H. Bounded memory only where lofty gives it
+
+`lofty` 0.25.5 moves data in 64 KB steps for ID3v2 in MP3/AAC and for FLAC,
+but reads MP4/M4A, WAV and Ogg into memory (CAF is read whole by
+`caf_tags.rs`). Own streaming writers (moving `moov` and fixing chunk offsets,
+re-paging Ogg) would be the largest part of the work; they belong with
+streaming in stage 4. The docs say so. Status: adopted.
+
+### T-I. Open handles are not refreshed
+
+A `Frustbite` caches its tags, cover and info. After a write, a handle opened
+before still returns the old tags; its audio is unchanged, so decoding stays
+correct. Open a new handle to see the new tags. A registry of open handles
+would buy little. Documented on `writeTagsToFile`. Status: adopted.
+
+### T-J. Errors: the existing codes
+
+Matroska/WebM and unknown data are `UnsupportedFormat`; input that cannot be
+parsed (truncated, hostile, or a lofty panic, caught as in reading) is
+`DecodingError`; a lofty write failure on a parsed file is `EncodingError`;
+file system errors (missing source or folder, read-only destination, a failed
+rename) are `IoError`. No new error code. A 0-frame FLAC cannot be reopened by
+frustbite, tagged or not (the decoder limitation known since 0.1.0 stays).
+Status: adopted.
+
+### T-K. ABI version 4; 19 exports; no new features or dependencies
+
+Two exports take the request as JSON (`{"tags": {...}, "cover":
+"keep"|"set"|"remove", "coverMime", "format"}`, unknown keys rejected), as the
+edit and output settings do (E-A, W-A): `frustbite_write_tags` returns new
+bytes (also in wasm), and `frustbite_write_tags_file` writes a file (native
+only). `FRUSTBITE_ABI_VERSION` and `frustbiteAbiVersion` are 4, and
+`tool/verify_native.sh` expects 19 exports. Tag writing comes with the existing
+`lofty` dependency and CAF tags with the `opus` feature: no new Cargo feature
+and no new dependency. The code is in `native/src/tag_write.rs` and
+`native/src/caf_tags.rs`. Save time is composed in Dart (encode, then
+`writeTags` on the bytes); `render_encoded` is unchanged. Status: adopted.

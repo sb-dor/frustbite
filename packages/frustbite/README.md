@@ -9,7 +9,7 @@
 
 Read and edit audio from pure Dart: stream info, tags, cover art, waveforms and
 decoded PCM; trim, join, mix, fade, normalize, resample and save as WAV, FLAC
-or Opus. A Rust crate does the work through FFI and Dart build hooks on native
+or Opus; write tags and cover art. A Rust crate does the work through FFI and Dart build hooks on native
 platforms and through WebAssembly on the web.
 
 Full documentation: <https://sb-dor.github.io/frustbite/>.
@@ -43,6 +43,7 @@ What people use it for:
 | --- | --- |
 | Voice messages in a chat app | the waveform bars and the duration |
 | A podcast or music app | tags, cover art and duration without playing the file; a waveform for the seek bar |
+| A music library or tag editor | fix the title, artist or cover of an MP3, M4A, FLAC, Ogg or WAV file, without re-encoding |
 | Speech recognition (Whisper and similar) | the 16 kHz mono WAV these models expect: `edit().toMono().resample(16000).toWav()` |
 | Trimming before upload (social apps, ringtones) | trim, fades and normalization on the device |
 | An audio editor | joins with crossfades, mixing, silence removal |
@@ -51,7 +52,7 @@ What people use it for:
 
 ## What frustbite does not do
 
-frustbite reads and edits audio. It does not:
+frustbite reads and edits audio and writes tags. It does not:
 
 - **Play audio.** It has no player and no audio output. Use a player package
   such as [`audioplayers`](https://pub.dev/packages/audioplayers),
@@ -61,9 +62,10 @@ frustbite reads and edits audio. It does not:
   platform cannot decode, such as Opus or Vorbis on iOS.
 - **Record.** It has no microphone input. Record with another package, then
   open the file or bytes with frustbite.
-- **Write MP3 or AAC, or tags.** Output is WAV, FLAC or Opus. Tag writing is
-  on the [roadmap](#roadmap); for why there is no MP3 or AAC output, see
-  [Output formats](#output-formats-wav-flac-opus-mp3-and-aac).
+- **Write MP3 or AAC.** Output is WAV, FLAC or Opus; for why there is no MP3
+  or AAC output, see
+  [Output formats](#output-formats-wav-flac-opus-mp3-and-aac). Tags of
+  existing MP3 and AAC files can be changed (see [Tags](#tags)).
 - **Open URLs.** It takes a file path or bytes, so download the file first.
 
 Playing an edit with `audioplayers`:
@@ -153,7 +155,7 @@ The [Flutter showcase](https://github.com/sb-dor/frustbite/tree/main/packages/sh
 pictured at the top, opens an audio file or a bundled sample and shows its
 stream info, tags, cover art and waveform. Its editor trims, fades, normalizes,
 resamples and converts to mono, plays the source and the result, and saves the
-result as WAV, FLAC or Opus. The showcase plays audio with `audioplayers`; frustbite itself
+result as WAV, FLAC or Opus with the source's tags and cover. The showcase plays audio with `audioplayers`; frustbite itself
 has no dependency on it.
 
 ## Install
@@ -288,8 +290,9 @@ Known limitations:
   valid file; the decoder it reads with rejects it.
 - **An empty source in CAF** decodes to 648 frames of silence on Apple. frustbite
   reads it as 0 frames.
-- **WebM** gives no tags (the tag library has no Matroska support). Its
-  duration may include up to one packet of tail padding.
+- **WebM** gives no tags, and tags cannot be written to it (the tag library
+  has no Matroska support). Its duration may include up to one packet of tail
+  padding.
 - **m4a and ADTS**: `totalFrames` includes the 1024-frame AAC priming. It is
   exact for wav, flac, mp3 with a LAME/Xing header, vorbis, ogg-opus and alac;
   mp3 without that header is counted from the packets.
@@ -385,7 +388,8 @@ Notes:
   all; stereo output fails with `UnsupportedFormatException`. FLAC takes up to
   8 channels as they are.
 - Everything is encoded in memory, as with WAV. Streaming is planned.
-- No tags are written yet.
+- The file has no tags unless you pass them: `tags:` and `cover:` (see
+  [Tags](#tags)).
 - On the web, `saveAs` throws `UnsupportedError`; use `encode`.
 
 ### Ogg or CAF for Opus
@@ -401,6 +405,130 @@ documented. Public sources put Opus in CAF at iOS 11 and later.
 So: use CAF for a file that an iPhone plays without extra apps, and Ogg
 everywhere else. frustbite reads both.
 
+## Tags
+
+`audio.tags` is an `AudioTags` with 11 fields: `title`, `artist`, `album`,
+`albumArtist`, `genre`, `comment`, `year`, `track`, `trackTotal`, `disc` and
+`discTotal`. Missing values are null. `audio.cover` is the embedded cover art
+as an `AudioCover` (`data` and `mimeType`), or null. Both are read once and
+cached. Tags are read from every format frustbite opens except WebM, Opus in
+CAF included.
+
+frustbite also writes tags: into the files it encodes, and into existing files
+without touching the audio.
+
+### Tags at save time
+
+`encode`, `saveAs` and their async forms (on `Frustbite` and `AudioEdit`) take
+`tags:` and `cover:`. The new file gets exactly what you pass; nothing is copied
+from the source on its own, so keeping the tags of a converted file is one
+argument each:
+
+```dart
+final song = Frustbite.fromFile('song.mp3');
+song.saveAs(
+  'song.flac',
+  const AudioOutput.flac(),
+  tags: song.tags,
+  cover: song.cover,
+);
+final voice = clip.encode(
+  AudioOutput.opusVoice(),
+  tags: const AudioTags(title: 'Voice message 1'),
+);
+```
+
+### Changing the tags of a file
+
+`Frustbite.writeTags` takes the bytes of a whole audio file and returns them
+with new tags; it works on every platform, the web included.
+`Frustbite.writeTagsToFile` does the same for a file, into a new file (`to:`)
+or into the file itself (`inPlace: true`). Exactly one of the two is needed.
+Each has an async form (`writeTagsAsync`, `writeTagsToFileAsync`).
+
+```dart
+final audio = Frustbite.fromFile('song.mp3');
+final fixed = audio.tags.copyWith(artist: 'Someone', year: 2024);
+audio.dispose();
+
+// Into a new file; song.mp3 stays as it is:
+Frustbite.writeTagsToFile('song.mp3', fixed, to: 'song-fixed.mp3');
+
+// Into song.mp3 itself:
+Frustbite.writeTagsToFile('song.mp3', fixed, inPlace: true);
+
+// Bytes in, bytes out (also on the web):
+final tagged = Frustbite.writeTags(bytes, fixed);
+
+// A new cover; or removeCover: true to remove every picture:
+Frustbite.writeTagsToFile(
+  'song.mp3',
+  fixed,
+  inPlace: true,
+  cover: AudioCover(data: png, mimeType: 'image/png'),
+);
+```
+
+- **The 11 fields are written exactly as given**, so a null field is removed
+  from the file. Read, `copyWith`, write is the usual pattern. `copyWith`
+  keeps a field for a null argument; to clear one, build a new `AudioTags`.
+- **Anything else in the file stays**: lyrics, ReplayGain, custom keys and the
+  audio itself. The decoded audio before and after is identical.
+- **Cover**: `cover:` replaces the front cover and keeps other pictures (a
+  back cover, a booklet); a file without a front cover gets one. `removeCover:
+  true` removes every picture. With neither, the pictures stay as they are.
+- **In place is safe.** The new file is written as a temporary file next to the
+  destination (`.<name>.frustbite-<hex>.tmp`), synced, and renamed over it, so
+  the destination changes all at once. An error leaves it as it was and
+  removes the temporary file; a crash or a power cut midway leaves the old
+  file whole too. A symlink is followed (the
+  link stays a link). A read-only destination is left alone and throws
+  `FrustbiteIoException`. The rename makes a new file, so hard links to the old
+  one and its extended attributes are not carried over. An existing file at
+  `to:` is replaced, as `saveAs` does.
+- **Open `Frustbite` objects are not refreshed.** One opened on the file
+  before the write still returns the old `tags` and `cover` (its audio is
+  unchanged, so decoding stays correct). Open a new one to see the new tags.
+- `to:` naming the same file as the source throws `ArgumentError` (use
+  `inPlace: true`). The check compares normalised absolute paths only: a
+  symlink or a different letter case naming the source is not caught, and the
+  write then happens in place, still atomically.
+
+| Format | Where the tags go | Cover |
+| --- | --- | --- |
+| MP3, AAC (ADTS) | ID3v2.4 | yes |
+| MP4/M4A | `ilst` atoms | `covr` (untyped, so `cover:` replaces the first picture) |
+| FLAC | Vorbis comments | `PICTURE` block |
+| Ogg Opus, Ogg Vorbis | Vorbis comments | `METADATA_BLOCK_PICTURE` |
+| WAV | an ID3v2 `id3 ` chunk and RIFF `INFO`; both are created when neither exists | in ID3v2 |
+| Opus in CAF | the CAF `info` chunk | not stored |
+| WebM/Matroska | not supported (`UnsupportedFormatException`) | |
+
+A file that carries several tags (for example ID3v1 and ID3v2 in one MP3) gets
+the new values in every one of them, so no old value survives in a second tag;
+the format's main tag is created when it is missing. In Opus CAF, frustbite
+writes the keys Apple uses (`title`, `artist`, `album`, `genre`, `comments`,
+`year`, `track number`), plus `album artist` and `disc number`, and keeps
+other keys. Apple reads them (`afinfo -i`, AVFoundation). CAF has no standard
+place for a picture, so `cover:` and `removeCover:` do nothing there.
+
+The format is detected from the first bytes. An MP3 that starts with other
+data before its first frame and has no ID3 tag needs
+`format: AudioContainer.mp3`.
+
+Invalid input throws `ArgumentError` before any native work: a string with
+U+0000 (an empty or whitespace-only string counts as null), a `year` outside
+1 to 9999, a `track`, `trackTotal`, `disc` or `discTotal` outside 1 to 65535,
+an empty cover, a cover that is not `image/jpeg`, `image/png`, `image/gif` or
+`image/bmp`, or both `cover:` and `removeCover: true`. Data that cannot be
+parsed throws `DecodingException`, WebM or unknown data
+`UnsupportedFormatException`, a tag write that fails `EncodingException`, and a
+file system error `FrustbiteIoException`.
+
+Memory: `writeTags` holds the input and the result in memory. `writeTagsToFile`
+rewrites MP3, AAC and FLAC in the file, in 64 KB steps, but reads MP4/M4A, WAV,
+Ogg and CAF into memory whole. Bounded memory for those comes with streaming.
+
 ## Web
 
 Download `frustbite.wasm` from the GitHub Release `frustbite-v<version>`
@@ -412,8 +540,8 @@ await Frustbite.initialize();
 final audio = Frustbite.fromMemory(bytes);
 ```
 
-`fromFile`, `saveWav` and `saveAs` throw `UnsupportedError` on the web (use
-`toWav` or `encode`). On pages whose CSP forbids
+`fromFile`, `saveWav`, `saveAs` and `writeTagsToFile` throw `UnsupportedError`
+on the web (use `toWav`, `encode` or `writeTags`). On pages whose CSP forbids
 `unsafe-eval`, a Rust panic inside wasm under dart2wasm escapes as a raw
 JavaScript error instead of `UnknownFrustbiteException`.
 
@@ -497,8 +625,9 @@ for the full table, including the rows where Frustbite is slower.
    `normalize`, `fadeIn`/`fadeOut`, `resample`, `toMono`/`toStereo`,
    `trimSilence`, `detectSilence` and `mix`, as a lazy pipeline run in one
    native call; WAV writing.
-3. **Writing.** FLAC and Opus encoders with `encode` and `saveAs` are done (0.1.0).
-   Tag writing without re-encoding is still open.
+3. **Writing (0.1.0, 0.2.0).** FLAC and Opus encoders with `encode` and
+   `saveAs` (0.1.0); tags at save time and tag writing without re-encoding,
+   in memory or atomically on disk (0.2.0).
 4. **Large files and CLI.** Streaming decode as a `Stream` of PCM chunks and a
    `frustbite info|waveform|convert|trim` command line tool.
 5. **Publishing.** First stable release with prebuilt binaries for all targets.

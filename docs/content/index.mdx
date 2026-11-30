@@ -9,12 +9,14 @@ sidebar:
 Frustbite opens an audio file or a byte buffer and tells you what is inside:
 codec and stream info, tags, cover art, a waveform ready to draw, or the fully
 decoded PCM. It also edits: trim, join with crossfades, mix, fade, normalize,
-resample, remove silence, and save the result as WAV, FLAC or Opus. The work is done by a Rust crate through FFI and Dart build hooks,
+resample, remove silence, and save the result as WAV, FLAC or Opus. And it
+writes tags and cover art, into new files and into existing ones without
+re-encoding. The work is done by a Rust crate through FFI and Dart build hooks,
 or through WebAssembly in the browser. The Dart API is pure Dart.
 
 :::note
 Frustbite supports Android, iOS, Linux, macOS, Windows and the web.
-Tag writing and a CLI are on the roadmap.
+Streaming for large files and a CLI are on the roadmap.
 :::
 
 New to audio, Rust or FFI? The [developer guide](https://github.com/sb-dor/frustbite/blob/main/docs/DEVELOPER_GUIDE.md)
@@ -69,7 +71,7 @@ ringtone.dispose();
     Install, open a source and read its info.
   </Card>
   <Card title="Reading audio" href="/reading-audio">
-    Info, tags, cover art, waveforms, decoding and async variants.
+    Info, tags, cover art, waveforms, decoding, async variants and writing tags.
   </Card>
   <Card title="Editing" href="/editing">
     Trim, join, mix, fade, normalize, resample and save as WAV, FLAC or Opus.
