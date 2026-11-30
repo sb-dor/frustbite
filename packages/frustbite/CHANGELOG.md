@@ -1,4 +1,4 @@
-## 0.2.0 (unreleased)
+## 0.2.0
 
 Tag writing. The native libraries change: the ABI version is now 4, so an
 older native library is refused.

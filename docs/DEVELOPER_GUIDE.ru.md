@@ -284,7 +284,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```toml
 [package]
 name = "frustbite"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [lib]
@@ -627,7 +627,7 @@ hooks:
 ### 5.3. Что лежит в опубликованном пакете
 
 ```text
-frustbite-0.1.0 (на pub.dev)
+frustbite-0.2.0 (на pub.dev)
 ├─ lib/ hook/ …                 Dart-код и hook
 ├─ prebuilt/
 │  ├─ android-arm/libfrustbite.so
