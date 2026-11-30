@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -90,6 +91,128 @@ void expectCover(AudioCover? actual, AudioCover? expected) {
     expect(actual.mimeType, expected.mimeType);
   }
 }
+
+/// The STREAMINFO block and audio frames of the fixture `tone.flac`, with
+/// [comments] (`KEY=value`) and, when [pictureMime] is given, a front cover
+/// [picture] in place of its other metadata.
+Uint8List flacWith(
+  List<String> comments, {
+  String? pictureMime,
+  List<int> picture = const [],
+}) {
+  final source = fixture('tone.flac');
+  var at = 4;
+  late List<int> streamInfo;
+  while (true) {
+    final header = source[at];
+    final length =
+        (source[at + 1] << 16) | (source[at + 2] << 8) | source[at + 3];
+    if (header & 0x7F == 0) {
+      streamInfo = source.sublist(at + 4, at + 4 + length);
+    }
+    at += 4 + length;
+    if (header & 0x80 != 0) break;
+  }
+  final frames = source.sublist(at);
+
+  List<int> le32(int n) => [n & 0xFF, n >> 8 & 0xFF, n >> 16 & 0xFF, n >> 24];
+  List<int> be32(int n) => [n >> 24, n >> 16 & 0xFF, n >> 8 & 0xFF, n & 0xFF];
+  List<int> le(List<int> bytes) => [...le32(bytes.length), ...bytes];
+  List<int> be(List<int> bytes) => [...be32(bytes.length), ...bytes];
+
+  final vendor = utf8.encode('frustbite test');
+  final blocks = <(int, List<int>)>[
+    (0, streamInfo),
+    (
+      4,
+      [
+        ...le(vendor),
+        ...le32(comments.length),
+        for (final comment in comments) ...le(utf8.encode(comment)),
+      ],
+    ),
+    if (pictureMime != null)
+      (
+        6,
+        [
+          ...be32(3),
+          ...be(ascii.encode(pictureMime)),
+          ...be([]),
+          ...be32(0),
+          ...be32(0),
+          ...be32(0),
+          ...be32(0),
+          ...be(picture),
+        ],
+      ),
+  ];
+  return Uint8List.fromList([
+    ...ascii.encode('fLaC'),
+    for (final (i, (type, body)) in blocks.indexed) ...[
+      (i == blocks.length - 1 ? 0x80 : 0) | type,
+      body.length >> 16,
+      body.length >> 8 & 0xFF,
+      body.length & 0xFF,
+      ...body,
+    ],
+    ...frames,
+  ]);
+}
+
+/// Whether [haystack] contains the UTF-8 of [needle].
+bool containsText(List<int> haystack, String needle) {
+  final bytes = utf8.encode(needle);
+  outer:
+  for (var i = 0; i + bytes.length <= haystack.length; i++) {
+    for (var j = 0; j < bytes.length; j++) {
+      if (haystack[i + j] != bytes[j]) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
+/// A WebP header: enough for the reader to tell the type.
+final webp = [
+  ...ascii.encode('RIFF'), 0x1a, 0, 0, 0, ...ascii.encode('WEBPVP8L'), //
+  0x0d, 0, 0, 0, 0x2f, 0, 0, 0, 0x10, 0x07, 0x10, 0x11, 0x11, 0x88, 0x88,
+];
+
+/// A TIFF header: enough for the reader to tell the type.
+final tiff = [...ascii.encode('II*'), 0, 8, 0, 0, 0, 0, 0, 0, 0];
+
+/// Files whose read tags or cover the writer once refused, by name.
+Map<String, Uint8List> awkwardFiles() => {
+  'flac webp cover': flacWith(
+    ['TITLE=w'],
+    pictureMime: 'image/webp',
+    picture: webp,
+  ),
+  'flac tiff cover': flacWith(
+    ['TITLE=t'],
+    pictureMime: 'image/tiff',
+    picture: tiff,
+  ),
+  'flac unknown cover': flacWith(
+    ['TITLE=u'],
+    pictureMime: 'image/x-unknown',
+    picture: [1, 2, 3, 4],
+  ),
+  'flac track 70000': flacWith([
+    'TITLE=n',
+    'TRACKNUMBER=70000',
+    'TRACKTOTAL=70001',
+    'DISCNUMBER=65536',
+  ]),
+};
+
+/// Every fixture, and the awkward files.
+Map<String, Uint8List> everyFile() => {
+  for (final file in Directory('test/fixtures').listSync().whereType<File>())
+    if (!file.path.endsWith('.md'))
+      file.uri.pathSegments.last: file.readAsBytesSync(),
+  ...awkwardFiles(),
+};
 
 void main() {
   group('AudioTags', () {
@@ -222,10 +345,10 @@ void main() {
           written,
           cover: AudioCover(data: Uint8List(0), mimeType: 'image/png'),
         ),
-        'webp cover': () => Frustbite.writeTags(
+        'text cover': () => Frustbite.writeTags(
           bytes,
           written,
-          cover: AudioCover(data: Uint8List(4), mimeType: 'image/webp'),
+          cover: AudioCover(data: Uint8List(4), mimeType: 'text/plain'),
         ),
       };
       for (final MapEntry(key: name, value: call) in bad.entries) {
@@ -561,7 +684,7 @@ void main() {
       expect(
         () => tone.edit().encode(
           const AudioOutput.flac(),
-          cover: AudioCover(data: Uint8List(1), mimeType: 'image/webp'),
+          cover: AudioCover(data: Uint8List(1), mimeType: 'text/plain'),
         ),
         throwsArgumentError,
       );
@@ -653,6 +776,104 @@ void main() {
         ),
         throwsArgumentError,
       );
+    });
+  });
+  group('read values write back', () {
+    test('awkward files read as valid writer input', () {
+      final webpCover = reopen(awkwardFiles()['flac webp cover']!).cover!;
+      expect(webpCover.mimeType, 'image/webp');
+      final tiffCover = reopen(awkwardFiles()['flac tiff cover']!).cover!;
+      expect(tiffCover.mimeType, 'image/tiff');
+      final unknown = reopen(awkwardFiles()['flac unknown cover']!).cover!;
+      expect(unknown.mimeType, 'application/octet-stream');
+      final numbers = reopen(awkwardFiles()['flac track 70000']!).tags;
+      expect(numbers, const AudioTags(title: 'n'));
+    });
+
+    test('writeTags with the read tags and cover changes nothing read', () {
+      var written = 0;
+      for (final MapEntry(key: name, value: bytes) in everyFile().entries) {
+        final Frustbite audio;
+        try {
+          audio = reopen(bytes);
+        } on FrustbiteException {
+          continue;
+        }
+        final (tags, cover) = (audio.tags, audio.cover);
+        final Uint8List result;
+        try {
+          result = Frustbite.writeTags(bytes, tags, cover: cover);
+        } on UnsupportedFormatException {
+          continue;
+        }
+        written++;
+        final back = reopen(result);
+        expect(back.tags, tags, reason: name);
+        expectCover(back.cover, cover);
+      }
+      expect(written, greaterThanOrEqualTo(10));
+    });
+
+    test('saveAs with the read tags and cover', () {
+      final dir = tempDir();
+      for (final MapEntry(key: name, value: bytes) in awkwardFiles().entries) {
+        final song = reopen(bytes);
+        final path = '${dir.path}/out.flac';
+        song.saveAs(
+          path,
+          const AudioOutput.flac(),
+          tags: song.tags,
+          cover: song.cover,
+        );
+        final saved = reopenFile(path);
+        expect(saved.tags, song.tags, reason: name);
+        expectCover(saved.cover, song.cover);
+      }
+    });
+
+    test('items outside the 11 fields and unchanged values stay', () {
+      final bytes = flacWith([
+        'TITLE=old',
+        'GENRE=Rock',
+        'GENRE=Pop',
+        'DATE=2019-05-12',
+        'REPLAYGAIN_TRACK_GAIN=-6.50 dB',
+      ]);
+      final tags = reopen(bytes).tags;
+      expect(tags, const AudioTags(title: 'old', genre: 'Rock', year: 2019));
+      final result = Frustbite.writeTags(bytes, tags.copyWith(title: 'new'));
+      expect(reopen(result).tags, tags.copyWith(title: 'new'));
+      for (final kept in [
+        'GENRE=Pop',
+        'DATE=2019-05-12',
+        'REPLAYGAIN_TRACK_GAIN=-6.50 dB',
+      ]) {
+        expect(containsText(result, kept), isTrue, reason: kept);
+      }
+      final newYear = Frustbite.writeTags(bytes, tags.copyWith(year: 2020));
+      expect(reopen(newYear).tags.year, 2020);
+      expect(containsText(newYear, 'DATE=2019-05-12'), isFalse);
+      expect(containsText(newYear, 'GENRE=Pop'), isTrue);
+    });
+
+    test('any image MIME type and application/octet-stream are accepted', () {
+      for (final mime in [
+        'image/webp',
+        'image/tiff',
+        'image/x-icon',
+        'application/octet-stream',
+      ]) {
+        final cover = AudioCover(
+          data: Uint8List.fromList(webp),
+          mimeType: mime,
+        );
+        final result = Frustbite.writeTags(
+          fixture('tone.flac'),
+          written,
+          cover: cover,
+        );
+        expect(reopen(result).cover!.data, cover.data, reason: mime);
+      }
     });
   });
 }

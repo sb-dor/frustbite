@@ -245,7 +245,9 @@ final class Frustbite {
 
   /// Returns [bytes] (a whole audio file) with its tags rewritten: the 11
   /// fields of [tags] are written exactly as given, so a null field is
-  /// removed; items outside them stay. Read, [AudioTags.copyWith], write:
+  /// removed. A field equal to what reading the file reports is left as it
+  /// is (with its extra values or full date), and so is every item outside
+  /// the 11 fields. Read, [AudioTags.copyWith], write:
   ///
   /// ```dart
   /// final fixed = Frustbite.writeTags(
@@ -264,8 +266,9 @@ final class Frustbite {
   /// [removeCover] are given, a string contains U+0000 (an empty or
   /// whitespace-only string counts as null), `year` is outside 1..9999,
   /// `track`, `trackTotal`, `disc` or `discTotal` is outside 1..65535, or the
-  /// cover is empty or not `image/jpeg`, `image/png`, `image/gif` or
-  /// `image/bmp`. Throws [UnsupportedFormatException] for Matroska/WebM and
+  /// cover is empty or its MIME type is neither `image/...` nor
+  /// `application/octet-stream` (tags and cover read from a file always pass).
+  /// Throws [UnsupportedFormatException] for Matroska/WebM and
   /// unknown data, [DecodingException] when [bytes] is empty or cannot be
   /// parsed, and [EncodingException] when the tags cannot be written.
   static Uint8List writeTags(

@@ -7,12 +7,12 @@
 //! `genre`, `comments`, `year` and `track number` (`N` or `N/T`) are Apple's standard keys;
 //! `album artist` and `disc number` are extra keys that Apple returns like any other. Keys
 //! frustbite does not manage (`approximate duration in seconds`, `source bit depth`, ...) are
-//! kept as they are.
+//! kept as they are, and so are the entries of a field written back unchanged.
 
 use std::io::{Cursor, Read, Seek, SeekFrom};
 
 use crate::error::FrustbiteErrorCode as Code;
-use crate::tags::TagFields;
+use crate::tags::{MAX_NUMBER, MAX_YEAR, TagFields, clean_number};
 
 const TITLE: &[u8] = b"title";
 const ARTIST: &[u8] = b"artist";
@@ -24,18 +24,9 @@ const YEAR: &[u8] = b"year";
 const TRACK: &[u8] = b"track number";
 const DISC: &[u8] = b"disc number";
 
-/// Every key frustbite writes; a write replaces all of them.
-const MANAGED: [&[u8]; 9] = [
-    TITLE,
-    ARTIST,
-    ALBUM,
-    ALBUM_ARTIST,
-    GENRE,
-    COMMENTS,
-    YEAR,
-    TRACK,
-    DISC,
-];
+/// The largest `info` body read or rewritten (lofty's default allocation limit): a bigger one
+/// is no tag chunk anyone wrote.
+const INFO_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// One `info` entry, as raw bytes so foreign keys and values are kept byte for byte.
 type Entry = (Vec<u8>, Vec<u8>);
@@ -112,8 +103,11 @@ impl<R: Read + Seek> Chunks<R> {
         Ok(chunk)
     }
 
-    /// Reads a chunk's body.
+    /// Reads a chunk's body; `None` over `INFO_LIMIT`.
     fn body(&mut self, chunk: &Chunk) -> Option<Vec<u8>> {
+        if chunk.end - chunk.body > INFO_LIMIT {
+            return None;
+        }
         let mut body = vec![0u8; usize::try_from(chunk.end - chunk.body).ok()?];
         self.reader.seek(SeekFrom::Start(chunk.body)).ok()?;
         self.reader.read_exact(&mut body).ok()?;
@@ -162,25 +156,25 @@ fn text(entries: &[Entry], key: &[u8]) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// The leading digits of `year` (Apple may store a full date), when positive.
+/// The leading digits of `year` (Apple may store a full date), when in `1..=9999`.
 fn year(entries: &[Entry]) -> Option<u32> {
     let value = String::from_utf8_lossy(value(entries, YEAR)?);
     let value = value.trim();
     let digits = value
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(value.len());
-    value[..digits].parse().ok().filter(|&year| year > 0)
+    clean_number(value[..digits].parse().ok(), MAX_YEAR)
 }
 
-/// `N` or `N/T`, with spaces allowed around each number; a part that is not a positive number
-/// is `None`.
+/// `N` or `N/T`, with spaces allowed around each number; a part that is not a number in
+/// `1..=65535` is `None`.
 fn number_pair(entries: &[Entry], key: &[u8]) -> (Option<u32>, Option<u32>) {
     let Some(value) = value(entries, key) else {
         return (None, None);
     };
     let value = String::from_utf8_lossy(value);
     let (number, total) = value.split_once('/').unwrap_or((&value, ""));
-    let positive = |part: &str| part.trim().parse().ok().filter(|&n: &u32| n > 0);
+    let positive = |part: &str| clean_number(part.trim().parse().ok(), MAX_NUMBER);
     (positive(number), positive(total))
 }
 
@@ -223,30 +217,56 @@ fn format_pair(number: Option<u32>, total: Option<u32>) -> Option<String> {
     }
 }
 
-/// The foreign entries of `old`, then `tags` under frustbite's keys. A value containing NUL
-/// cannot be stored and is an `InvalidParameter`.
+/// `old` with `tags` written: a field whose value is what reading reports from `old` keeps its
+/// entries as they are (a full date, a second value); the entries of a changed field are
+/// dropped and its new value appended. A value containing NUL cannot be stored and is an
+/// `InvalidParameter`.
 fn merged(old: Vec<Entry>, tags: &TagFields) -> Result<Vec<Entry>, Code> {
+    let now = fields(&old);
     let ours = [
-        (TITLE, tags.title.clone()),
-        (ARTIST, tags.artist.clone()),
-        (ALBUM, tags.album.clone()),
-        (ALBUM_ARTIST, tags.album_artist.clone()),
-        (GENRE, tags.genre.clone()),
-        (COMMENTS, tags.comment.clone()),
-        (YEAR, tags.year.map(|year| year.to_string())),
-        (TRACK, format_pair(tags.track, tags.track_total)),
-        (DISC, format_pair(tags.disc, tags.disc_total)),
+        (TITLE, tags.title.clone(), tags.title == now.title),
+        (ARTIST, tags.artist.clone(), tags.artist == now.artist),
+        (ALBUM, tags.album.clone(), tags.album == now.album),
+        (
+            ALBUM_ARTIST,
+            tags.album_artist.clone(),
+            tags.album_artist == now.album_artist,
+        ),
+        (GENRE, tags.genre.clone(), tags.genre == now.genre),
+        (COMMENTS, tags.comment.clone(), tags.comment == now.comment),
+        (
+            YEAR,
+            tags.year.map(|year| year.to_string()),
+            tags.year == now.year,
+        ),
+        (
+            TRACK,
+            format_pair(tags.track, tags.track_total),
+            (tags.track, tags.track_total) == (now.track, now.track_total),
+        ),
+        (
+            DISC,
+            format_pair(tags.disc, tags.disc_total),
+            (tags.disc, tags.disc_total) == (now.disc, now.disc_total),
+        ),
     ];
+    let changed: Vec<&[u8]> = ours
+        .iter()
+        .filter(|(_, _, same)| !same)
+        .map(|(key, _, _)| *key)
+        .collect();
     let mut entries: Vec<Entry> = old
         .into_iter()
-        .filter(|(key, _)| !MANAGED.contains(&key.as_slice()))
+        .filter(|(key, _)| !changed.contains(&key.as_slice()))
         .collect();
-    for (key, value) in ours {
+    for (key, value, same) in ours {
         let Some(value) = value else { continue };
         if value.contains('\0') {
             return Err(Code::InvalidParameter);
         }
-        entries.push((key.to_vec(), value.into_bytes()));
+        if !same {
+            entries.push((key.to_vec(), value.into_bytes()));
+        }
     }
     Ok(entries)
 }
@@ -268,7 +288,7 @@ fn info_chunk(entries: &[Entry]) -> Vec<u8> {
 /// Returns `bytes` with `tags` in one `info` chunk, in place of the first existing one or
 /// before `data`; later `info` chunks are dropped, and with no entries left there is none.
 /// Not a CAF, or a malformed chunk list (no `desc` first, no `data`, a chunk that does not
-/// fit), is a `DecodingError`.
+/// fit), or an `info` chunk over 16 MB, is a `DecodingError`.
 pub(crate) fn write_caf_tags(bytes: &[u8], tags: &TagFields) -> Result<Vec<u8>, Code> {
     let list = chunks(Cursor::new(bytes))?.collect::<Result<Vec<_>, _>>()?;
     let has = |kind: &[u8; 4]| list.iter().any(|chunk| &chunk.kind == kind);
@@ -277,9 +297,11 @@ pub(crate) fn write_caf_tags(bytes: &[u8], tags: &TagFields) -> Result<Vec<u8>, 
     }
     // Offsets are within `bytes`, so they fit in `usize`.
     let range = |from: u64, to: u64| &bytes[from as usize..to as usize];
-    let old = list
-        .iter()
-        .find(|chunk| &chunk.kind == b"info")
+    let info = list.iter().find(|chunk| &chunk.kind == b"info");
+    if info.is_some_and(|chunk| chunk.end - chunk.body > INFO_LIMIT) {
+        return Err(Code::DecodingError);
+    }
+    let old = info
         .map(|chunk| parse_info(range(chunk.body, chunk.end)))
         .unwrap_or_default();
     let entries = merged(old, tags)?;
@@ -426,7 +448,7 @@ pub(crate) mod tests {
     }
 
     /// `our_caf()` with a hand-made `info` chunk holding `pairs` inserted before `data`.
-    fn caf_with_info(pairs: &[(&str, &str)]) -> Vec<u8> {
+    pub(crate) fn caf_with_info(pairs: &[(&str, &str)]) -> Vec<u8> {
         let plain = our_caf();
         let data = plain.windows(4).position(|w| w == b"data").unwrap();
         let mut body = (pairs.len() as u32).to_be_bytes().to_vec();
@@ -683,5 +705,87 @@ pub(crate) mod tests {
                 assert_eq!(read(&tagged), Some(tags.clone()), "{len}");
             }
         }
+    }
+
+    /// A field written back unchanged keeps its entries as they are: a full date, a second
+    /// value, a track pair spelled differently. A changed field replaces all of its entries.
+    #[test]
+    fn caf_tags_unchanged_fields_stay() {
+        let bytes = caf_with_info(&[
+            ("year", "2019-05-12"),
+            ("genre", "Rock"),
+            ("genre", "Pop"),
+            ("track number", " 3 / 12 "),
+            ("source bit depth", "I16"),
+        ]);
+        let read_back = read(&bytes).unwrap();
+        assert_eq!(read_back.year, Some(2019));
+        assert_eq!(read_back.genre.as_deref(), Some("Rock"));
+        let retitled = TagFields {
+            title: Some("new".to_owned()),
+            ..read_back.clone()
+        };
+        let out = write_caf_tags(&bytes, &retitled).unwrap();
+        assert_eq!(read(&out), Some(retitled));
+        let pairs = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            let owned = |(k, v): &(&str, &str)| ((*k).to_owned(), (*v).to_owned());
+            pairs.iter().map(owned).collect()
+        };
+        assert_eq!(
+            entries(&out),
+            pairs(&[
+                ("year", "2019-05-12"),
+                ("genre", "Rock"),
+                ("genre", "Pop"),
+                ("track number", " 3 / 12 "),
+                ("source bit depth", "I16"),
+                ("title", "new"),
+            ])
+        );
+        let changed = TagFields {
+            year: Some(2020),
+            genre: Some("Jazz".to_owned()),
+            track_total: Some(13),
+            ..read_back
+        };
+        let out = write_caf_tags(&bytes, &changed).unwrap();
+        assert_eq!(read(&out), Some(changed));
+        assert_eq!(
+            entries(&out),
+            pairs(&[
+                ("source bit depth", "I16"),
+                ("genre", "Jazz"),
+                ("year", "2020"),
+                ("track number", "3/13"),
+            ])
+        );
+    }
+
+    /// Values outside the writer's ranges read as none.
+    #[test]
+    fn caf_tags_out_of_range_numbers_read_as_none() {
+        let bytes = caf_with_info(&[
+            ("year", "20190"),
+            ("track number", "70000/3"),
+            ("disc number", "2/65536"),
+        ]);
+        let expected = TagFields {
+            track_total: Some(3),
+            disc: Some(2),
+            ..TagFields::default()
+        };
+        assert_eq!(read(&bytes), Some(expected));
+    }
+
+    /// An `info` chunk over 16 MB is not read (no tags) nor rewritten (`DecodingError`).
+    #[test]
+    fn caf_tags_huge_info_chunk() {
+        let pad = "x".repeat(16 * 1024 * 1024);
+        let bytes = caf_with_info(&[("title", "t"), ("padding", &pad)]);
+        assert_eq!(read(&bytes), None);
+        let tags = full_fields();
+        assert_eq!(write_caf_tags(&bytes, &tags), Err(Code::DecodingError));
+        let small = caf_with_info(&[("title", "t"), ("padding", &pad[..1000])]);
+        assert!(read(&small).is_some());
     }
 }

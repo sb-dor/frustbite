@@ -120,17 +120,20 @@ final class AudioCover {
   final String mimeType;
 }
 
-/// The cover MIME types a tag write accepts: the ones the reader reports.
-const _coverMimeTypes = {'image/jpeg', 'image/png', 'image/gif', 'image/bmp'};
+/// Whether a tag write accepts a cover of type [mimeType]: any image type,
+/// and the `application/octet-stream` the reader reports for bytes it does not
+/// recognise, so a cover read from a file can always be written back.
+bool _coverMimeAllowed(String mimeType) =>
+    mimeType.startsWith('image/') || mimeType == 'application/octet-stream';
 
 /// The UTF-8 JSON request of a tag write: [tags] written as given, and the
 /// cover set to [cover], removed ([removeCover]) or kept (neither). [format]
 /// is the container hint (null: detect). Not exported.
 ///
 /// Throws [ArgumentError] when a value is out of range, a string contains
-/// U+0000, the cover is empty or of another MIME type, or both [cover] and
-/// [removeCover] are given. Empty and whitespace-only strings are sent as
-/// null.
+/// U+0000, the cover is empty or its MIME type is neither `image/...` nor
+/// `application/octet-stream`, or both [cover] and [removeCover] are given.
+/// Empty and whitespace-only strings are sent as null.
 Uint8List tagsRequestJson(
   AudioTags tags, {
   AudioCover? cover,
@@ -144,11 +147,11 @@ Uint8List tagsRequestJson(
     if (cover.data.isEmpty) {
       throw ArgumentError.value(cover, 'cover', 'has no image data');
     }
-    if (!_coverMimeTypes.contains(cover.mimeType)) {
+    if (!_coverMimeAllowed(cover.mimeType)) {
       throw ArgumentError.value(
         cover.mimeType,
         'cover.mimeType',
-        'must be one of ${_coverMimeTypes.join(', ')}',
+        'must be an image/ type or application/octet-stream',
       );
     }
   }

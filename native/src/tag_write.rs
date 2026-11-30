@@ -9,12 +9,12 @@ use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::io::FileLike;
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::items::Timestamp;
-use lofty::tag::{Accessor, ItemKey, Tag, TagType};
+use lofty::tag::{Accessor, ItemKey, ItemValue, Tag, TagItem, TagType};
 use serde::Deserialize;
 
 use crate::error::FrustbiteErrorCode as Code;
 use crate::probe::FrustbiteContainer;
-use crate::tags::{TagFields, io_failure, parse_tagged};
+use crate::tags::{MAX_NUMBER, MAX_YEAR, TagFields, io_failure, parse_tagged};
 
 /// What a write does with the pictures.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,8 +38,11 @@ pub(crate) struct TagRequest {
     pub(crate) format: Option<FrustbiteContainer>,
 }
 
-/// Cover MIME types a request may set.
-const COVER_MIMES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/bmp"];
+/// Whether a request may set a cover of type `mime`: any image type, and the
+/// `application/octet-stream` reading reports for bytes it does not recognise.
+fn cover_mime_allowed(mime: &str) -> bool {
+    mime.starts_with("image/") || mime == "application/octet-stream"
+}
 
 /// Formats frustbite writes tags to with lofty (CAF is handled apart).
 const LOFTY_FORMATS: [FileType; 7] = [
@@ -120,16 +123,14 @@ pub(crate) fn parse_request(json: &[u8], cover: &[u8]) -> Result<TagRequest, Cod
         album_artist: text(tags.album_artist)?,
         genre: text(tags.genre)?,
         comment: text(tags.comment)?,
-        year: number(tags.year, 9999)?,
-        track: number(tags.track, 65_535)?,
-        track_total: number(tags.track_total, 65_535)?,
-        disc: number(tags.disc, 65_535)?,
-        disc_total: number(tags.disc_total, 65_535)?,
+        year: number(tags.year, MAX_YEAR)?,
+        track: number(tags.track, MAX_NUMBER)?,
+        track_total: number(tags.track_total, MAX_NUMBER)?,
+        disc: number(tags.disc, MAX_NUMBER)?,
+        disc_total: number(tags.disc_total, MAX_NUMBER)?,
     };
     let cover = match (raw.cover, raw.cover_mime) {
-        (RawCover::Set, Some(mime))
-            if COVER_MIMES.contains(&mime.as_str()) && !cover.is_empty() =>
-        {
+        (RawCover::Set, Some(mime)) if cover_mime_allowed(&mime) && !cover.is_empty() => {
             CoverAction::Set {
                 mime,
                 data: cover.to_vec(),
@@ -158,36 +159,72 @@ fn set_text(tag: &mut Tag, key: ItemKey, value: Option<&String>) {
     }
 }
 
-/// Writes the 11 fields into `tag`. A field the tag type cannot hold is skipped by lofty.
+/// Replaces the comments without a description with `value`; described ones stay.
+fn set_comment(tag: &mut Tag, value: Option<&String>) {
+    tag.retain(|item| item.key() != ItemKey::Comment || !item.description().is_empty());
+    if let Some(value) = value {
+        tag.push(TagItem::new(
+            ItemKey::Comment,
+            ItemValue::Text(value.clone()),
+        ));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Makes `apply_fields` panic, standing in for a lofty panic on a hostile file.
+    static PANIC_IN_APPLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Writes the 11 fields into `tag`. A field whose value is what reading reports from this tag
+/// is left untouched, with all its items: extra values (a second genre), a full date of an
+/// unchanged year. A field the tag type cannot hold is skipped by lofty.
 fn apply_fields(tag: &mut Tag, fields: &TagFields) {
+    #[cfg(test)]
+    if PANIC_IN_APPLY.get() {
+        panic!("simulated lofty panic");
+    }
+    let now = crate::tags::fields_of(tag);
     let texts = [
-        (ItemKey::TrackTitle, &fields.title),
-        (ItemKey::TrackArtist, &fields.artist),
-        (ItemKey::AlbumTitle, &fields.album),
-        (ItemKey::AlbumArtist, &fields.album_artist),
-        (ItemKey::Genre, &fields.genre),
-        (ItemKey::Comment, &fields.comment),
+        (ItemKey::TrackTitle, &fields.title, &now.title),
+        (ItemKey::TrackArtist, &fields.artist, &now.artist),
+        (ItemKey::AlbumTitle, &fields.album, &now.album),
+        (
+            ItemKey::AlbumArtist,
+            &fields.album_artist,
+            &now.album_artist,
+        ),
+        (ItemKey::Genre, &fields.genre, &now.genre),
     ];
-    for (key, value) in texts {
-        set_text(tag, key, value.as_ref());
+    for (key, value, current) in texts {
+        if value != current {
+            set_text(tag, key, value.as_ref());
+        }
+    }
+    if fields.comment != now.comment {
+        set_comment(tag, fields.comment.as_ref());
     }
     let numbers = [
-        (ItemKey::TrackNumber, fields.track),
-        (ItemKey::TrackTotal, fields.track_total),
-        (ItemKey::DiscNumber, fields.disc),
-        (ItemKey::DiscTotal, fields.disc_total),
+        (ItemKey::TrackNumber, fields.track, now.track),
+        (ItemKey::TrackTotal, fields.track_total, now.track_total),
+        (ItemKey::DiscNumber, fields.disc, now.disc),
+        (ItemKey::DiscTotal, fields.disc_total, now.disc_total),
     ];
-    for (key, value) in numbers {
-        set_text(tag, key, value.map(|n| n.to_string()).as_ref());
+    for (key, value, current) in numbers {
+        if value != current {
+            set_text(tag, key, value.map(|n| n.to_string()).as_ref());
+        }
     }
-    // `Tag::date` (what reading uses) reads `RecordingDate`, then `Year`; `set_date` writes the
-    // first and removes the second. ID3v1 takes its year from either.
-    tag.remove_date();
-    if let Some(year) = fields.year.and_then(|year| u16::try_from(year).ok()) {
-        tag.set_date(Timestamp {
-            year,
-            ..Timestamp::default()
-        });
+    if fields.year != now.year {
+        // `Tag::date` (what reading uses) reads `RecordingDate`, then `Year`; `set_date` writes
+        // the first and removes the second. ID3v1 takes its year from either.
+        tag.remove_date();
+        if let Some(year) = fields.year.and_then(|year| u16::try_from(year).ok()) {
+            tag.set_date(Timestamp {
+                year,
+                ..Timestamp::default()
+            });
+        }
     }
 }
 
@@ -209,10 +246,16 @@ fn apply_cover(tag: &mut Tag, cover: &CoverAction) {
             }
         }
         CoverAction::Set { mime, data } => {
-            let picture = Picture::unchecked(data.clone())
-                .pic_type(PictureType::CoverFront)
-                .mime_type(MimeType::from_str(mime))
-                .build();
+            let mime = MimeType::from_str(mime);
+            let picture = Picture::unchecked(data.clone()).pic_type(PictureType::CoverFront);
+            // MP4 stores a type code, known for these four only; others go as an implicit
+            // type, which reading sniffs from the bytes.
+            let picture = match mime {
+                MimeType::Unknown(_) | MimeType::Tiff if tag.tag_type() == TagType::Mp4Ilst => {
+                    picture.build()
+                }
+                mime => picture.mime_type(mime).build(),
+            };
             let is_front = |picture: &Picture| picture.pic_type() == PictureType::CoverFront;
             match tag.pictures().iter().position(is_front) {
                 Some(index) => {
@@ -255,15 +298,15 @@ fn write_lofty<F: FileLike>(
             tagged.insert_tag(Tag::new(tag_type));
         }
     }
-    let types: Vec<TagType> = tagged.tags().iter().map(Tag::tag_type).collect();
-    for tag_type in types {
-        if let Some(tag) = tagged.tag_mut(tag_type) {
-            apply_fields(tag, &request.tags);
-            apply_cover(tag, &request.cover);
-        }
-    }
-    // A lofty panic here (a hostile file that parsed) counts as unparsable input.
+    // A lofty panic from here on (a hostile file that parsed) counts as unparsable input.
     catch_unwind(AssertUnwindSafe(|| {
+        let types: Vec<TagType> = tagged.tags().iter().map(Tag::tag_type).collect();
+        for tag_type in types {
+            if let Some(tag) = tagged.tag_mut(tag_type) {
+                apply_fields(tag, &request.tags);
+                apply_cover(tag, &request.cover);
+            }
+        }
         tagged.save_to(file, WriteOptions::default()).map_err(|e| {
             if from_file && io_failure(&e) {
                 Code::IoError
@@ -285,8 +328,9 @@ enum Writer {
 }
 
 /// CAF by its magic. lofty only when the leading bytes name the format (a magic, an MPEG or
-/// ADTS frame sync, an ID3v2 tag) or the hint says MP3 or ADTS: otherwise lofty searches the
-/// data for a frame sync and would tag WebM or random bytes as MP3.
+/// ADTS frame sync, an ID3v2 tag) or the hint says MP3, ADTS or MP4: otherwise lofty searches
+/// the data for a frame sync and would tag WebM or random bytes as MP3. (lofty 0.25 parses an
+/// MP4 only with `ftyp` first, so a hinted MP4 without it is a `DecodingError`.)
 fn writer(head: &[u8], hint: Option<FrustbiteContainer>) -> Result<Writer, Code> {
     if head.starts_with(b"caff") {
         Ok(Writer::Caf)
@@ -294,7 +338,7 @@ fn writer(head: &[u8], hint: Option<FrustbiteContainer>) -> Result<Writer, Code>
         || head.starts_with(b"ID3")
         || matches!(
             hint,
-            Some(FrustbiteContainer::Mp3 | FrustbiteContainer::Adts)
+            Some(FrustbiteContainer::Mp3 | FrustbiteContainer::Adts | FrustbiteContainer::Mp4)
         )
     {
         Ok(Writer::Lofty)
@@ -407,13 +451,28 @@ pub(crate) fn write_tags_file(
             std::fs::rename(&tmp, dst).map_err(|_| Code::IoError)
         });
     if result.is_err() {
+        // On Windows a read-only file (the source's permissions are applied before the rename)
+        // cannot be removed.
+        #[cfg(windows)]
+        #[allow(
+            clippy::permissions_set_readonly_false,
+            reason = "Windows only: clears the read-only attribute of a file about to be removed"
+        )]
+        if let Ok(meta) = std::fs::metadata(&tmp) {
+            let mut permissions = meta.permissions();
+            if permissions.readonly() {
+                permissions.set_readonly(false);
+                let _ = std::fs::set_permissions(&tmp, permissions);
+            }
+        }
         let _ = std::fs::remove_file(&tmp);
     }
     result
 }
 
 /// Creates the new file `.<name>.frustbite-<16 hex>.tmp` in `folder`, trying a new name when one
-/// is taken. An existing path is never opened.
+/// is taken. An existing path is never opened. On unix only the owner may read it (mode 0600)
+/// until the source's permissions are applied.
 #[cfg(not(target_arch = "wasm32"))]
 fn create_temp(
     folder: &std::path::Path,
@@ -424,12 +483,11 @@ fn create_temp(
         tmp_name.push(name);
         tmp_name.push(format!(".frustbite-{}.tmp", random_hex()));
         let tmp = folder.join(tmp_name);
-        match std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&tmp)
-        {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&tmp) {
             Ok(file) => return Ok((file, tmp)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(_) => return Err(Code::IoError),
@@ -1002,6 +1060,21 @@ mod tests {
             parse(&remove, &[]).map(|r| (r.cover, r.format)),
             Ok((CoverAction::Remove, None))
         );
+        // Any image type, and the type reading reports for bytes it does not recognise.
+        for mime in [
+            "image/webp",
+            "image/tiff",
+            "image/x-icon",
+            "application/octet-stream",
+        ] {
+            let mut value = full_json();
+            value["coverMime"] = json!(mime);
+            assert_eq!(
+                parse(&value, PNG).map(|r| r.cover),
+                Ok(set_cover(mime, PNG)),
+                "{mime}"
+            );
+        }
         // Every tag field and every other key may be left out.
         assert_eq!(
             parse(&json!({ "tags": {} }), &[]),
@@ -1024,7 +1097,7 @@ mod tests {
             ("discTotal 0", |v| v["tags"]["discTotal"] = json!(0)),
             ("negative", |v| v["tags"]["year"] = json!(-1)),
             ("NUL", |v| v["tags"]["genre"] = json!("a\u{0}b")),
-            ("webp", |v| v["coverMime"] = json!("image/webp")),
+            ("text MIME", |v| v["coverMime"] = json!("text/plain")),
             ("set without MIME", |v| v["coverMime"] = Value::Null),
             ("bad cover action", |v| v["cover"] = json!("replace")),
             ("MIME without set", |v| v["cover"] = json!("keep")),
@@ -1362,5 +1435,349 @@ mod tests {
         assert_eq!(write_tags_file(&src, &src, &request), Err(Code::IoError));
         assert!(std::fs::read(&src).unwrap() == input);
         assert!(dir.leftovers().is_empty());
+    }
+
+    /// `name` with `edit` applied to its `tag_type` tag (created when missing), saved by lofty.
+    fn edited(name: &str, tag_type: TagType, edit: impl FnOnce(&mut Tag)) -> Vec<u8> {
+        let mut tagged = lofty(&fixture(name));
+        if tagged.tag(tag_type).is_none() {
+            tagged.insert_tag(Tag::new(tag_type));
+        }
+        edit(tagged.tag_mut(tag_type).unwrap());
+        let mut out = Cursor::new(fixture(name));
+        tagged.save_to(&mut out, WriteOptions::default()).unwrap();
+        out.into_inner()
+    }
+
+    /// The `(description, text)` of every `key` item of the `tag_type` tag, in tag order.
+    fn items_of(bytes: &[u8], tag_type: TagType, key: ItemKey) -> Vec<(String, String)> {
+        lofty(bytes)
+            .tag(tag_type)
+            .map(|tag| {
+                tag.get_items(key)
+                    .map(|item| {
+                        let text = item.value().text().unwrap_or_default();
+                        (item.description().to_owned(), text.to_owned())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// What reading `bytes` reports, edited by `edit` and written back as Dart would send it
+    /// (`read → copyWith → write`): the tags JSON as read, the cover kept.
+    fn write_back(bytes: &[u8], edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+        let (mut tags, _) = read_tags_only(bytes);
+        edit(&mut tags);
+        let request = parse(&json!({ "tags": tags }), &[]).unwrap();
+        write(bytes, &request, "write back")
+    }
+
+    #[cfg(feature = "mp3")]
+    #[test]
+    fn described_comments_are_neither_read_nor_written() {
+        let smpb = " 00000000 00000210 000007E0";
+        let input = edited("tone.mp3", TagType::Id3v2, |tag| {
+            tag.remove_key(ItemKey::Comment);
+            let mut gapless = TagItem::new(ItemKey::Comment, ItemValue::Text(smpb.to_owned()));
+            gapless.set_description("iTunSMPB".to_owned());
+            assert!(tag.push(gapless));
+            let plain = TagItem::new(ItemKey::Comment, ItemValue::Text("plain".to_owned()));
+            assert!(tag.push(plain));
+        });
+        let comments = |bytes: &[u8]| {
+            let mut comments = items_of(bytes, TagType::Id3v2, ItemKey::Comment);
+            comments.sort_unstable();
+            comments
+        };
+        let pair = |d: &str, t: &str| (d.to_owned(), t.to_owned());
+        let both = [pair("", "plain"), pair("iTunSMPB", smpb)];
+        assert_eq!(comments(&input), both, "precondition");
+        assert_eq!(read_back(&input).0["comment"], "plain");
+
+        let retitled = write_back(&input, |tags| tags["title"] = json!("new"));
+        assert_eq!(comments(&retitled), both);
+        assert_eq!(read_back(&retitled).0["title"], "new");
+        assert_eq!(read_back(&retitled).0["comment"], "plain");
+
+        let changed = write_back(&input, |tags| tags["comment"] = json!("other"));
+        assert_eq!(
+            comments(&changed),
+            [pair("", "other"), pair("iTunSMPB", smpb)]
+        );
+        assert_eq!(read_back(&changed).0["comment"], "other");
+
+        let cleared = write_back(&input, |tags| tags["comment"] = Value::Null);
+        assert_eq!(comments(&cleared), [pair("iTunSMPB", smpb)]);
+        assert_eq!(read_back(&cleared).0["comment"], Value::Null);
+    }
+
+    #[cfg(all(feature = "mp3", feature = "flac", feature = "vorbis"))]
+    #[test]
+    fn unchanged_fields_keep_extra_values_and_full_dates() {
+        for (name, tag_type) in [
+            ("tone.mp3", TagType::Id3v2),
+            ("tone.flac", TagType::VorbisComments),
+            ("tone.ogg", TagType::VorbisComments),
+        ] {
+            let input = edited(name, tag_type, |tag| {
+                tag.remove_key(ItemKey::Genre);
+                tag.remove_date();
+                for genre in ["Rock", "Pop"] {
+                    let item = TagItem::new(ItemKey::Genre, ItemValue::Text(genre.to_owned()));
+                    assert!(tag.push(item));
+                }
+                assert!(tag.insert_text(ItemKey::RecordingDate, "2019-05-12".to_owned()));
+            });
+            let genres = |bytes: &[u8]| -> Vec<String> {
+                let items = items_of(bytes, tag_type, ItemKey::Genre);
+                items.into_iter().map(|(_, text)| text).collect()
+            };
+            let date = |bytes: &[u8]| items_of(bytes, tag_type, ItemKey::RecordingDate);
+            let full_date = vec![(String::new(), "2019-05-12".to_owned())];
+            assert_eq!(genres(&input), ["Rock", "Pop"], "{name}: precondition");
+            assert_eq!(date(&input), full_date, "{name}: precondition");
+            let (tags, _) = read_back(&input);
+            assert_eq!(
+                (&tags["genre"], &tags["year"]),
+                (&json!("Rock"), &json!(2019))
+            );
+
+            let retitled = write_back(&input, |tags| tags["title"] = json!("new"));
+            assert_eq!(genres(&retitled), ["Rock", "Pop"], "{name}");
+            assert_eq!(date(&retitled), full_date, "{name}");
+
+            let new_year = write_back(&input, |tags| tags["year"] = json!(2020));
+            assert_eq!(read_back(&new_year).0["year"], 2020, "{name}");
+            assert_eq!(
+                date(&new_year),
+                [(String::new(), "2020".to_owned())],
+                "{name}"
+            );
+            assert_eq!(genres(&new_year), ["Rock", "Pop"], "{name}");
+
+            let new_genre = write_back(&input, |tags| tags["genre"] = json!("Jazz"));
+            assert_eq!(genres(&new_genre), ["Jazz"], "{name}");
+            assert_eq!(date(&new_genre), full_date, "{name}");
+        }
+    }
+
+    /// The keys of the 11 fields; a described comment is not one of them.
+    fn is_managed(item: &TagItem) -> bool {
+        const KEYS: [ItemKey; 12] = [
+            ItemKey::TrackTitle,
+            ItemKey::TrackArtist,
+            ItemKey::AlbumTitle,
+            ItemKey::AlbumArtist,
+            ItemKey::Genre,
+            ItemKey::Comment,
+            ItemKey::RecordingDate,
+            ItemKey::Year,
+            ItemKey::TrackNumber,
+            ItemKey::TrackTotal,
+            ItemKey::DiscNumber,
+            ItemKey::DiscTotal,
+        ];
+        KEYS.contains(&item.key())
+            && !(item.key() == ItemKey::Comment && !item.description().is_empty())
+    }
+
+    /// Every item outside the 11 fields, per tag type.
+    fn unmanaged(bytes: &[u8]) -> Vec<(TagType, Vec<TagItem>)> {
+        let Ok(tagged) = crate::tags::parse_tagged(Cursor::new(bytes), None, false) else {
+            return Vec::new();
+        };
+        let mut tags: Vec<_> = tagged
+            .tags()
+            .iter()
+            .map(|tag| {
+                let items = tag.items().filter(|i| !is_managed(i)).cloned();
+                (tag.tag_type(), items.collect::<Vec<_>>())
+            })
+            .filter(|(_, items)| !items.is_empty())
+            .collect();
+        tags.sort_by_key(|(tag_type, _)| format!("{tag_type:?}"));
+        tags
+    }
+
+    /// Files whose read tags and cover the writer once refused.
+    fn awkward_files() -> Vec<(&'static str, Vec<u8>)> {
+        let webp =
+            b"RIFF\x1a\0\0\0WEBPVP8L\x0d\0\0\0\x2f\0\0\0\x10\x07\x10\x11\x11\x88\x88\xfe\x07\0";
+        let tiff = b"II*\0\x08\0\0\0\0\0\0\0";
+        let picture = |data: &[u8], mime: Option<MimeType>| {
+            let picture = Picture::unchecked(data.to_vec()).pic_type(PictureType::CoverFront);
+            match mime {
+                Some(mime) => picture.mime_type(mime).build(),
+                None => picture.build(),
+            }
+        };
+        let with_picture = |name: &'static str, tag_type, picture: Picture| {
+            edited(name, tag_type, |tag| {
+                while !tag.pictures().is_empty() {
+                    tag.remove_picture(0);
+                }
+                tag.push_picture(picture);
+            })
+        };
+        let webp_mime = || Some(MimeType::Unknown("image/webp".to_owned()));
+        let mut files = Vec::new();
+        if cfg!(feature = "flac") {
+            let flac = with_picture(
+                "tone.flac",
+                TagType::VorbisComments,
+                picture(webp, webp_mime()),
+            );
+            files.push(("flac webp", flac));
+            let numbers = edited("tone.flac", TagType::VorbisComments, |tag| {
+                assert!(tag.insert_text(ItemKey::TrackNumber, "70000".to_owned()));
+                assert!(tag.insert_text(ItemKey::TrackTotal, "70001".to_owned()));
+                assert!(tag.insert_text(ItemKey::DiscNumber, "65536".to_owned()));
+            });
+            files.push(("flac track 70000", numbers));
+        }
+        if cfg!(feature = "mp3") {
+            let mp3 = with_picture(
+                "tone.mp3",
+                TagType::Id3v2,
+                picture(tiff, Some(MimeType::Tiff)),
+            );
+            files.push(("mp3 tiff", mp3));
+            let mp3 = with_picture("tone.mp3", TagType::Id3v2, picture(webp, webp_mime()));
+            files.push(("mp3 webp", mp3));
+            let numbers = edited("tone.mp3", TagType::Id3v2, |tag| {
+                assert!(tag.insert_text(ItemKey::TrackNumber, "70000".to_owned()));
+            });
+            files.push(("mp3 track 70000", numbers));
+        }
+        if cfg!(feature = "aac") {
+            // MP4 pictures of an implicit type: the reader sniffs the MIME.
+            for (what, data) in [("m4a webp", &webp[..]), ("m4a tiff", &tiff[..])] {
+                files.push((
+                    what,
+                    with_picture("tone.m4a", TagType::Mp4Ilst, picture(data, None)),
+                ));
+            }
+        }
+        if cfg!(feature = "opus") {
+            let caf = crate::caf_tags::tests::caf_with_info(&[
+                ("year", "20190"),
+                ("track number", "70000/3"),
+                ("disc number", "2/65536"),
+            ]);
+            files.push(("caf big numbers", caf));
+        }
+        files
+    }
+
+    /// `read → write back` holds for every fixture and for the awkward files: the read values
+    /// are valid writer input, writing them back changes no read value and keeps every item
+    /// outside the 11 fields.
+    #[test]
+    fn read_values_write_back() {
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(FIXTURES)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e != "md"))
+            .map(|path| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                (name, std::fs::read(&path).unwrap())
+            })
+            .collect();
+        files.extend(awkward_files().into_iter().map(|(n, b)| (n.to_owned(), b)));
+        let mut written = 0;
+        for (name, bytes) in files {
+            let (tags, cover) = read_tags_only(&bytes);
+            let request = match &cover {
+                Some((mime, _)) => json!({ "tags": tags, "cover": "set", "coverMime": mime }),
+                None => json!({ "tags": tags }),
+            };
+            let cover_bytes = cover.as_ref().map_or(&[][..], |(_, data)| data);
+            let request = parse(&request, cover_bytes).unwrap_or_else(|e| {
+                panic!(
+                    "{name}: {e:?} for {tags} {:?}",
+                    cover.as_ref().map(|c| &c.0)
+                )
+            });
+            let out = match write_tags_to_bytes(&bytes, &request) {
+                Ok(out) => out,
+                // Formats frustbite does not tag, and broken files.
+                Err(Code::UnsupportedFormat | Code::DecodingError) => continue,
+                Err(e) => panic!("{name}: {e:?}"),
+            };
+            written += 1;
+            assert_eq!(read_tags_only(&out), (tags, cover), "{name}");
+            assert_eq!(unmanaged(&out), unmanaged(&bytes), "{name}");
+        }
+        assert!(written >= 10, "{written} files written");
+    }
+
+    /// The reported values outside the writer's ranges read as none.
+    #[cfg(all(feature = "flac", feature = "mp3"))]
+    #[test]
+    fn out_of_range_numbers_read_as_none() {
+        for (name, bytes) in awkward_files() {
+            if name.contains("70000") {
+                let (tags, _) = read_tags_only(&bytes);
+                assert_eq!(tags["track"], Value::Null, "{name}");
+                if name.starts_with("flac") {
+                    assert_eq!(tags["trackTotal"], Value::Null, "{name}");
+                    assert_eq!(tags["disc"], Value::Null, "{name}");
+                }
+            }
+        }
+    }
+
+    /// A panic while the fields or the cover are applied (lofty on a hostile file that parsed)
+    /// is a `DecodingError`, as one while saving is.
+    #[test]
+    fn panic_while_applying_is_decoding_error() {
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        PANIC_IN_APPLY.set(true);
+        let result = catch_unwind(|| {
+            write_tags_to_bytes(&fixture("tone.wav"), &request(full(), CoverAction::Keep))
+        });
+        PANIC_IN_APPLY.set(false);
+        std::panic::set_hook(hook);
+        assert_eq!(result.ok(), Some(Err(Code::DecodingError)));
+    }
+
+    /// An MP4 hint sends a file whose first box is not `ftyp` to lofty, as an MP3 or ADTS hint
+    /// does; lofty 0.25 needs `ftyp` first, so the file is then a `DecodingError`.
+    #[cfg(feature = "aac")]
+    #[test]
+    fn mp4_hint_reaches_lofty() {
+        let mut bytes = vec![0, 0, 0, 8, b'f', b'r', b'e', b'e'];
+        bytes.extend(fixture("tone.m4a"));
+        let hinted = |format| TagRequest {
+            format,
+            ..request(full(), CoverAction::Keep)
+        };
+        assert_eq!(
+            write_tags_to_bytes(&bytes, &hinted(None)),
+            Err(Code::UnsupportedFormat)
+        );
+        assert_eq!(
+            write_tags_to_bytes(&bytes, &hinted(Some(FrustbiteContainer::Mp4))),
+            Err(Code::DecodingError)
+        );
+        let plain = fixture("tone.m4a");
+        let out = write_tags_to_bytes(&plain, &hinted(Some(FrustbiteContainer::Mp4))).unwrap();
+        assert_eq!(read_back(&out).0, json_of(&full()));
+    }
+
+    /// The temporary file is readable by its owner only until the source's permissions are
+    /// applied.
+    #[cfg(unix)]
+    #[test]
+    fn temp_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("temp_mode");
+        let (file, tmp) = create_temp(&dir.0, std::ffi::OsStr::new("a.wav")).unwrap();
+        let mode = file.metadata().unwrap().permissions().mode() & 0o777;
+        drop(file);
+        std::fs::remove_file(tmp).unwrap();
+        assert_eq!(mode, 0o600);
     }
 }

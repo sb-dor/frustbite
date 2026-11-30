@@ -128,22 +128,70 @@ fn ordered_tags(file: &TaggedFile) -> Vec<&Tag> {
     primary.into_iter().chain(others).collect()
 }
 
-fn text(tags: &[&Tag], get: impl Fn(&Tag) -> Option<String>) -> Option<String> {
-    tags.iter().find_map(|tag| {
-        get(tag)
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-    })
+/// The largest year and track or disc number frustbite reads or writes; a larger value reads as
+/// none, so whatever reading reports is valid input for writing.
+pub(crate) const MAX_YEAR: u32 = 9999;
+pub(crate) const MAX_NUMBER: u32 = 65_535;
+
+/// A text value as reported: up to a NUL (which no tag text can be written with), trimmed,
+/// non-empty.
+fn clean_text(value: &str) -> Option<String> {
+    let value = value.split('\0').next().unwrap_or_default().trim();
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// The first positive number: a zero (an unset value in some taggers, or the `0/12` of a total
-/// without its number) falls back to the next tag.
-fn number(tags: &[&Tag], get: impl Fn(&Tag) -> Option<u32>) -> Option<u32> {
-    tags.iter().find_map(|tag| get(tag).filter(|&n| n > 0))
+/// A number as reported: in `1..=max` (a zero is an unset value in some taggers, or the `0/12`
+/// of a total without its number).
+pub(crate) fn clean_number(value: Option<u32>, max: u32) -> Option<u32> {
+    value.filter(|n| (1..=max).contains(n))
 }
 
-fn year(tags: &[&Tag]) -> Option<u32> {
-    number(tags, |t| t.date().map(|d| u32::from(d.year)))
+/// The comment of `tag`: its first comment without a description. A described comment (an ID3v2
+/// `COMM` frame such as `iTunSMPB` or `iTunNORM`) is data of another program.
+fn plain_comment(tag: &Tag) -> Option<&str> {
+    tag.get_items(ItemKey::Comment)
+        .find(|item| item.description().is_empty())
+        .and_then(|item| item.value().text())
+}
+
+/// The 11 fields as reading reports them from `tag` alone.
+pub(crate) fn fields_of(tag: &Tag) -> TagFields {
+    let text = |value: Option<std::borrow::Cow<'_, str>>| value.as_deref().and_then(clean_text);
+    let number = |value: Option<u32>| clean_number(value, MAX_NUMBER);
+    TagFields {
+        title: text(tag.title()),
+        artist: text(tag.artist()),
+        album: text(tag.album()),
+        album_artist: tag.get_string(ItemKey::AlbumArtist).and_then(clean_text),
+        genre: text(tag.genre()),
+        comment: plain_comment(tag).and_then(clean_text),
+        year: clean_number(tag.date().map(|d| u32::from(d.year)), MAX_YEAR),
+        track: number(tag.track()),
+        track_total: number(tag.track_total()),
+        disc: number(tag.disk()),
+        disc_total: number(tag.disk_total()),
+    }
+}
+
+/// Each field from the first tag that has it.
+fn first_of(tags: &[&Tag]) -> TagFields {
+    let all: Vec<TagFields> = tags.iter().map(|tag| fields_of(tag)).collect();
+    fn first<T: Clone>(all: &[TagFields], get: impl Fn(&TagFields) -> &Option<T>) -> Option<T> {
+        all.iter().find_map(|fields| get(fields).clone())
+    }
+    TagFields {
+        title: first(&all, |f| &f.title),
+        artist: first(&all, |f| &f.artist),
+        album: first(&all, |f| &f.album),
+        album_artist: first(&all, |f| &f.album_artist),
+        genre: first(&all, |f| &f.genre),
+        comment: first(&all, |f| &f.comment),
+        year: first(&all, |f| &f.year),
+        track: first(&all, |f| &f.track),
+        track_total: first(&all, |f| &f.track_total),
+        disc: first(&all, |f| &f.disc),
+        disc_total: first(&all, |f| &f.disc_total),
+    }
 }
 
 fn sniff_mime(data: &[u8]) -> &'static str {
@@ -155,6 +203,10 @@ fn sniff_mime(data: &[u8]) -> &'static str {
         "image/gif"
     } else if data.starts_with(b"BM") {
         "image/bmp"
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+        "image/webp"
+    } else if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
+        "image/tiff"
     } else {
         "application/octet-stream"
     }
@@ -177,22 +229,7 @@ fn cover(tags: &[&Tag]) -> Option<Cover> {
 
 fn extract(file: &TaggedFile) -> TagData {
     let tags = ordered_tags(file);
-    let tags = tags.as_slice();
-    let key = |key: ItemKey| move |tag: &Tag| tag.get_string(key).map(str::to_owned);
-    let parsed = TagFields {
-        title: text(tags, |t| t.title().map(|s| s.into_owned())),
-        artist: text(tags, |t| t.artist().map(|s| s.into_owned())),
-        album: text(tags, |t| t.album().map(|s| s.into_owned())),
-        album_artist: text(tags, key(ItemKey::AlbumArtist)),
-        genre: text(tags, |t| t.genre().map(|s| s.into_owned())),
-        comment: text(tags, |t| t.comment().map(|s| s.into_owned())),
-        year: year(tags),
-        track: number(tags, |t| t.track()),
-        track_total: number(tags, |t| t.track_total()),
-        disc: number(tags, |t| t.disk()),
-        disc_total: number(tags, |t| t.disk_total()),
-    };
-    tag_data(&parsed, cover(tags))
+    tag_data(&first_of(&tags), cover(&tags))
 }
 
 fn tag_data(fields: &TagFields, cover: Option<Cover>) -> TagData {
@@ -425,8 +462,8 @@ mod tests {
         assert_eq!(primary.date().map(|d| d.year), Some(0), "precondition");
         let mut other = Tag::new(TagType::Id3v1);
         other.set_date(date(2026));
-        assert_eq!(year(&[&primary, &other]), Some(2026));
-        assert_eq!(year(&[&primary]), None);
+        assert_eq!(first_of(&[&primary, &other]).year, Some(2026));
+        assert_eq!(first_of(&[&primary]).year, None);
     }
 
     #[test]
@@ -438,9 +475,47 @@ mod tests {
         assert_eq!(primary.track(), Some(0), "precondition");
         let mut other = Tag::new(TagType::Id3v1);
         other.set_track(3);
-        assert_eq!(number(&[&primary, &other], |t| t.track()), Some(3));
-        assert_eq!(number(&[&primary], |t| t.track()), None);
-        assert_eq!(number(&[&primary], |t| t.disk_total()), None);
+        assert_eq!(first_of(&[&primary, &other]).track, Some(3));
+        assert_eq!(first_of(&[&primary]).track, None);
+        assert_eq!(first_of(&[&primary]).disc_total, None);
+    }
+
+    /// Whatever reading reports is valid writer input: numbers above the writer's ranges read
+    /// as none (falling back to the next tag), text stops at a NUL.
+    #[test]
+    fn out_of_range_values_read_as_none() {
+        use lofty::tag::TagType;
+        let mut primary = Tag::new(TagType::VorbisComments);
+        primary.insert_text(ItemKey::TrackNumber, "70000".to_owned());
+        primary.insert_text(ItemKey::TrackTotal, "65536".to_owned());
+        primary.insert_text(ItemKey::DiscNumber, "65535".to_owned());
+        primary.insert_text(ItemKey::TrackTitle, " a\0b ".to_owned());
+        let mut other = Tag::new(TagType::Id3v2);
+        other.set_track(7);
+        let fields = first_of(&[&primary, &other]);
+        assert_eq!(fields.track, Some(7));
+        assert_eq!(fields.track_total, None);
+        assert_eq!(fields.disc, Some(65_535));
+        assert_eq!(fields.title.as_deref(), Some("a"));
+        assert_eq!(clean_number(Some(10_000), MAX_YEAR), None);
+        assert_eq!(clean_number(Some(9999), MAX_YEAR), Some(9999));
+    }
+
+    #[test]
+    fn sniffs_cover_types() {
+        let cases: [(&[u8], &str); 8] = [
+            (b"\x89PNG\r\n", "image/png"),
+            (b"\xFF\xD8\xFF\xE0", "image/jpeg"),
+            (b"GIF89a", "image/gif"),
+            (b"BM\0\0", "image/bmp"),
+            (b"RIFF\x1a\0\0\0WEBPVP8L", "image/webp"),
+            (b"II*\0\x08\0\0\0", "image/tiff"),
+            (b"MM\0*\0\0\0\x08", "image/tiff"),
+            (b"RIFF\x1a\0\0\0WAVEfmt ", "application/octet-stream"),
+        ];
+        for (data, mime) in cases {
+            assert_eq!(sniff_mime(data), mime, "{data:?}");
+        }
     }
 
     /// A reader that panics, standing in for a lofty panic on a hostile file.
