@@ -554,6 +554,7 @@ mod tests {
     ];
 
     /// A JFIF header and end marker: enough for a picture frame.
+    #[cfg(feature = "mp3")]
     const JPEG: &[u8] = &[
         0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00,
         0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xD9,
@@ -1272,6 +1273,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "mp3")]
     #[test]
     fn file_to_new_file() {
         let dir = TempDir::new("new");
@@ -1463,6 +1465,7 @@ mod tests {
     }
 
     /// The `(description, text)` of every `key` item of the `tag_type` tag, in tag order.
+    #[cfg(feature = "mp3")]
     fn items_of(bytes: &[u8], tag_type: TagType, key: ItemKey) -> Vec<(String, String)> {
         lofty(bytes)
             .tag(tag_type)
@@ -1479,6 +1482,7 @@ mod tests {
 
     /// What reading `bytes` reports, edited by `edit` and written back as Dart would send it
     /// (`read → copyWith → write`): the tags JSON as read, the cover kept.
+    #[cfg(feature = "mp3")]
     fn write_back(bytes: &[u8], edit: impl FnOnce(&mut Value)) -> Vec<u8> {
         let (mut tags, _) = read_tags_only(bytes);
         edit(&mut tags);
@@ -1672,7 +1676,8 @@ mod tests {
                 ));
             }
         }
-        if cfg!(feature = "opus") {
+        #[cfg(feature = "opus")]
+        {
             let caf = crate::caf_tags::tests::caf_with_info(&[
                 ("year", "20190"),
                 ("track number", "70000/3"),

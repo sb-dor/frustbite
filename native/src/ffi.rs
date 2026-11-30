@@ -1187,6 +1187,7 @@ pub(crate) mod tests {
 
     const TITLE_REQUEST: &[u8] = br#"{"tags":{"title":"FFI title","year":1999},"cover":"keep"}"#;
 
+    #[cfg(feature = "flac")]
     fn tags_of(bytes: &[u8]) -> serde_json::Value {
         let mut audio: *mut FrustbiteAudio = ptr::null_mut();
         let (mut json, mut len) = (ptr::null_mut(), 0usize);
@@ -1258,6 +1259,7 @@ pub(crate) mod tests {
         assert_eq!((out, len), (ptr::null_mut(), 0));
     }
 
+    #[cfg(feature = "flac")]
     #[test]
     fn write_tags_returns_tagged_bytes() {
         let src = std::fs::read(format!("{FIXTURES}tone.flac")).unwrap();
@@ -1299,6 +1301,7 @@ pub(crate) mod tests {
         assert_eq!((out, len), (ptr::null_mut(), 7));
     }
 
+    #[cfg(feature = "flac")]
     #[test]
     fn write_tags_file_works_in_place_and_checks_paths() {
         let dir = std::env::temp_dir().join(format!("frustbite-ffi-tags-{}", std::process::id()));
