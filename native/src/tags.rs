@@ -64,21 +64,36 @@ fn lofty_type(container: FrustbiteContainer) -> Option<FileType> {
     }
 }
 
-/// Parses the tags, or `None` when they are unreadable. A lofty panic on a hostile file counts
-/// as unreadable, so odd tags never fail the call (on wasm32 a panic still traps).
-fn read_tagged<R: Read + Seek>(reader: R, hint: Option<FrustbiteContainer>) -> Option<TaggedFile> {
+/// Parses the tags with lofty, using `hint` when the content does not tell the format. A
+/// format lofty does not know is `UnsupportedFormat`; a file it cannot parse, or a lofty panic
+/// on a hostile file, is `DecodingError` (on wasm32 a panic still traps); a failed read is
+/// `IoError`.
+pub(crate) fn parse_tagged<R: Read + Seek>(
+    reader: R,
+    hint: Option<FrustbiteContainer>,
+) -> Result<TaggedFile, Code> {
     catch_unwind(AssertUnwindSafe(|| {
         let options = ParseOptions::new().read_properties(false);
-        let mut probe = Probe::new(reader).options(options).guess_file_type().ok()?;
+        let mut probe = Probe::new(reader)
+            .options(options)
+            .guess_file_type()
+            .map_err(|_| Code::IoError)?;
         if probe.file_type().is_none()
             && let Some(file_type) = hint.and_then(lofty_type)
         {
             probe = probe.set_file_type(file_type);
         }
-        probe.read().ok()
+        if probe.file_type().is_none() {
+            return Err(Code::UnsupportedFormat);
+        }
+        probe.read().map_err(|_| Code::DecodingError)
     }))
-    .ok()
-    .flatten()
+    .unwrap_or(Err(Code::DecodingError))
+}
+
+/// The tags, or `None` when they are unreadable, so odd tags never fail the call.
+fn read_tagged<R: Read + Seek>(reader: R, hint: Option<FrustbiteContainer>) -> Option<TaggedFile> {
+    parse_tagged(reader, hint).ok()
 }
 
 /// The primary tag first, then the others in file order.
@@ -178,7 +193,7 @@ fn is_caf<R: Read + Seek>(reader: &mut R) -> bool {
 
 /// CAF tags come from the `info` chunk (`caf_tags.rs`; lofty has no CAF support), with no
 /// cover: CAF has no standard picture chunk. Everything else goes through lofty.
-fn read_from<R: Read + Seek>(reader: R, hint: Option<FrustbiteContainer>) -> TagData {
+pub(crate) fn read_from<R: Read + Seek>(reader: R, hint: Option<FrustbiteContainer>) -> TagData {
     #[cfg(feature = "opus")]
     let reader = {
         let mut reader = reader;

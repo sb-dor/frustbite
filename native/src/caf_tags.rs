@@ -268,7 +268,7 @@ fn info_chunk(entries: &[Entry]) -> Vec<u8> {
 /// fit), is a `DecodingError`.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "called by tag writing, which lands next")
+    expect(dead_code, reason = "called by tag_write, whose exports land next")
 )]
 pub(crate) fn write_caf_tags(bytes: &[u8], tags: &TagFields) -> Result<Vec<u8>, Code> {
     let list = chunks(Cursor::new(bytes))?.collect::<Result<Vec<_>, _>>()?;

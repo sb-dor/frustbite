@@ -21,6 +21,14 @@ mod opus_enc;
 pub mod probe;
 pub mod silence;
 mod source;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "called by the tag writing exports, which land next"
+    )
+)]
+mod tag_write;
 mod tags;
 #[cfg(target_arch = "wasm32")]
 mod wasm_alloc;
