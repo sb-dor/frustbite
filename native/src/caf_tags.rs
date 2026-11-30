@@ -269,10 +269,6 @@ fn info_chunk(entries: &[Entry]) -> Vec<u8> {
 /// before `data`; later `info` chunks are dropped, and with no entries left there is none.
 /// Not a CAF, or a malformed chunk list (no `desc` first, no `data`, a chunk that does not
 /// fit), is a `DecodingError`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "called by tag_write, whose exports land next")
-)]
 pub(crate) fn write_caf_tags(bytes: &[u8], tags: &TagFields) -> Result<Vec<u8>, Code> {
     let list = chunks(Cursor::new(bytes))?.collect::<Result<Vec<_>, _>>()?;
     let has = |kind: &[u8; 4]| list.iter().any(|chunk| &chunk.kind == kind);

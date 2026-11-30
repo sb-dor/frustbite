@@ -12,11 +12,12 @@ use crate::edit;
 use crate::encode;
 use crate::error::FrustbiteErrorCode;
 use crate::probe::{FrustbiteAudio, FrustbiteAudioInfo, FrustbiteContainer};
+use crate::tag_write;
 use crate::wav::{self, FrustbiteWavFormat};
 use crate::waveform::FrustbiteWaveformMode;
 
 /// ABI contract version. Increment for incompatible signatures, layouts, or IDs.
-pub const FRUSTBITE_ABI_VERSION: u32 = 3;
+pub const FRUSTBITE_ABI_VERSION: u32 = 4;
 
 /// Returns `FRUSTBITE_ABI_VERSION`, so the Dart side can refuse a mismatched library.
 #[unsafe(no_mangle)]
@@ -354,8 +355,8 @@ pub unsafe extern "C" fn frustbite_get_cover(
     })
 }
 
-/// Releases a buffer from `frustbite_get_tags_json` or `frustbite_get_cover`. `len` must be
-/// the length it returned. Passing null is a no-op.
+/// Releases a buffer from `frustbite_get_tags_json`, `frustbite_get_cover` or
+/// `frustbite_write_tags`. `len` must be the length it returned. Passing null is a no-op.
 ///
 /// # Safety
 /// `ptr` must be null or a buffer returned by one of those functions with the same `len`, not
@@ -532,6 +533,118 @@ pub unsafe extern "C" fn frustbite_render_encoded(
     })
 }
 
+/// Returns `src` (`src_len` bytes of a tagged format, or CAF) with its tags rewritten as the
+/// JSON `request` (`request_len` bytes: `{"tags":{..},"cover":"keep"|"set"|"remove",
+/// "coverMime":..,"format":..}`). `cover` (`cover_len` bytes) is the image for `"set"`. On
+/// success `*out` receives `*out_len` bytes to release with `frustbite_free_bytes`. A malformed
+/// or invalid `request` gives `InvalidParameter`, an unsupported container `UnsupportedFormat`,
+/// and a file whose tags cannot be written `DecodingError`.
+///
+/// # Safety
+/// `src` must be valid for reads of `src_len` bytes; `request` and `cover` must be valid for
+/// reads of their lengths (each may be null only when its length is 0); `out` and `out_len`
+/// must be valid for a write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn frustbite_write_tags(
+    src: *const u8,
+    src_len: usize,
+    request: *const u8,
+    request_len: usize,
+    cover: *const u8,
+    cover_len: usize,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> FrustbiteErrorCode {
+    guarded(|| {
+        if src.is_null()
+            || out.is_null()
+            || out_len.is_null()
+            || (request.is_null() && request_len > 0)
+            || (cover.is_null() && cover_len > 0)
+        {
+            return FrustbiteErrorCode::InvalidPointer;
+        }
+        let input = unsafe { std::slice::from_raw_parts(src, src_len) };
+        let json = unsafe { optional_slice(request, request_len) };
+        let image = unsafe { optional_slice(cover, cover_len) };
+        match tag_write::parse_request(json, image)
+            .and_then(|request| tag_write::write_tags_to_bytes(input, &request))
+        {
+            Ok(bytes) => {
+                let (ptr, len) = leak_bytes(boxed_bytes(bytes));
+                unsafe {
+                    out.write(ptr);
+                    out_len.write(len);
+                }
+                FrustbiteErrorCode::Success
+            }
+            Err(code) => code,
+        }
+    })
+}
+
+/// Rewrites the tags of the file `src_path` as the JSON `request` (see `frustbite_write_tags`)
+/// and writes the result to `dst_path`. The two may be the same file, which is then replaced in
+/// one step: a failure leaves it untouched. Both are NUL-terminated UTF-8 paths; a non-UTF-8 or
+/// empty one is `InvalidPath`. Does I/O: call it off the UI thread. Not available on wasm.
+///
+/// # Safety
+/// `src_path` and `dst_path` must be valid NUL-terminated strings; `request` and `cover` must
+/// be valid for reads of their lengths (each may be null only when its length is 0).
+#[cfg(not(target_arch = "wasm32"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn frustbite_write_tags_file(
+    src_path: *const c_char,
+    dst_path: *const c_char,
+    request: *const u8,
+    request_len: usize,
+    cover: *const u8,
+    cover_len: usize,
+) -> FrustbiteErrorCode {
+    guarded(|| {
+        if src_path.is_null()
+            || dst_path.is_null()
+            || (request.is_null() && request_len > 0)
+            || (cover.is_null() && cover_len > 0)
+        {
+            return FrustbiteErrorCode::InvalidPointer;
+        }
+        let Ok(src) = unsafe { CStr::from_ptr(src_path) }.to_str() else {
+            return FrustbiteErrorCode::InvalidPath;
+        };
+        let Ok(dst) = unsafe { CStr::from_ptr(dst_path) }.to_str() else {
+            return FrustbiteErrorCode::InvalidPath;
+        };
+        if src.is_empty() || dst.is_empty() {
+            return FrustbiteErrorCode::InvalidPath;
+        }
+        let json = unsafe { optional_slice(request, request_len) };
+        let image = unsafe { optional_slice(cover, cover_len) };
+        match tag_write::parse_request(json, image).and_then(|request| {
+            tag_write::write_tags_file(
+                std::path::Path::new(src),
+                std::path::Path::new(dst),
+                &request,
+            )
+        }) {
+            Ok(()) => FrustbiteErrorCode::Success,
+            Err(code) => code,
+        }
+    })
+}
+
+/// `len` bytes at `ptr`, or an empty slice when `len` is 0 (then `ptr` may be null).
+///
+/// # Safety
+/// `ptr` must be valid for reads of `len` bytes when `len > 0`.
+unsafe fn optional_slice<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+    if len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(ptr, len) }
+    }
+}
+
 /// Finds silent stretches: runs of at least `min_duration_ms` in which every channel stays
 /// below `threshold_db` dBFS (finite and `<= 0`, else `InvalidParameter`). On success `*out`
 /// receives `*out_len` values, a start and an end in microseconds per run (`[start, end)`, so
@@ -632,8 +745,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn abi_version_is_3() {
-        assert_eq!(frustbite_abi_version(), 3);
+    fn abi_version_is_4() {
+        assert_eq!(frustbite_abi_version(), 4);
     }
 
     #[test]
@@ -1067,6 +1180,189 @@ pub(crate) mod tests {
             frustbite_free(click);
             frustbite_free(audio);
         }
+    }
+
+    const TITLE_REQUEST: &[u8] = br#"{"tags":{"title":"FFI title","year":1999},"cover":"keep"}"#;
+
+    fn tags_of(bytes: &[u8]) -> serde_json::Value {
+        let mut audio: *mut FrustbiteAudio = ptr::null_mut();
+        let (mut json, mut len) = (ptr::null_mut(), 0usize);
+        unsafe {
+            let format = FRUSTBITE_FORMAT_DETECT;
+            let code = frustbite_open_memory(bytes.as_ptr(), bytes.len(), format, &mut audio);
+            assert_eq!(code, FrustbiteErrorCode::Success);
+            let code = frustbite_get_tags_json(audio, &mut json, &mut len);
+            assert_eq!(code, FrustbiteErrorCode::Success);
+            let value = serde_json::from_slice(std::slice::from_raw_parts(json, len)).unwrap();
+            frustbite_free_bytes(json, len);
+            frustbite_free(audio);
+            value
+        }
+    }
+
+    #[test]
+    fn write_tags_null_pointers_are_invalid_pointer() {
+        let src = std::fs::read(format!("{FIXTURES}tone.flac")).unwrap();
+        let (mut out, mut len) = (ptr::null_mut(), 0usize);
+        let req = TITLE_REQUEST;
+        unsafe {
+            let write = |src: *const u8,
+                         req: *const u8,
+                         cover: *const u8,
+                         out: *mut *mut u8,
+                         out_len: *mut usize| {
+                frustbite_write_tags(src, 4, req, req_len(req), cover, 0, out, out_len)
+            };
+            fn req_len(ptr: *const u8) -> usize {
+                if ptr.is_null() {
+                    3
+                } else {
+                    TITLE_REQUEST.len()
+                }
+            }
+            let (o, l) = (&mut out as *mut _, &mut len as *mut _);
+            assert_eq!(
+                write(ptr::null(), req.as_ptr(), ptr::null(), o, l),
+                FrustbiteErrorCode::InvalidPointer
+            );
+            assert_eq!(
+                write(src.as_ptr(), ptr::null(), ptr::null(), o, l),
+                FrustbiteErrorCode::InvalidPointer
+            );
+            assert_eq!(
+                write(src.as_ptr(), req.as_ptr(), ptr::null(), ptr::null_mut(), l),
+                FrustbiteErrorCode::InvalidPointer
+            );
+            assert_eq!(
+                write(src.as_ptr(), req.as_ptr(), ptr::null(), o, ptr::null_mut()),
+                FrustbiteErrorCode::InvalidPointer
+            );
+            // A null cover with a non-zero length.
+            assert_eq!(
+                frustbite_write_tags(
+                    src.as_ptr(),
+                    src.len(),
+                    req.as_ptr(),
+                    req.len(),
+                    ptr::null(),
+                    5,
+                    o,
+                    l
+                ),
+                FrustbiteErrorCode::InvalidPointer
+            );
+        }
+        assert_eq!((out, len), (ptr::null_mut(), 0));
+    }
+
+    #[test]
+    fn write_tags_returns_tagged_bytes() {
+        let src = std::fs::read(format!("{FIXTURES}tone.flac")).unwrap();
+        let (mut out, mut len) = (ptr::null_mut(), 0usize);
+        let code = unsafe {
+            frustbite_write_tags(
+                src.as_ptr(),
+                src.len(),
+                TITLE_REQUEST.as_ptr(),
+                TITLE_REQUEST.len(),
+                ptr::null(),
+                0,
+                &mut out,
+                &mut len,
+            )
+        };
+        assert_eq!(code, FrustbiteErrorCode::Success);
+        let bytes = unsafe { std::slice::from_raw_parts(out, len) }.to_vec();
+        unsafe { frustbite_free_bytes(out, len) };
+        let tags = tags_of(&bytes);
+        assert_eq!(tags["title"], "FFI title");
+        assert_eq!(tags["year"], 1999);
+        // An invalid request leaves the outputs alone.
+        let (mut out, mut len) = (ptr::null_mut(), 7usize);
+        let bad = b"nope";
+        let code = unsafe {
+            frustbite_write_tags(
+                src.as_ptr(),
+                src.len(),
+                bad.as_ptr(),
+                bad.len(),
+                ptr::null(),
+                0,
+                &mut out,
+                &mut len,
+            )
+        };
+        assert_eq!(code, FrustbiteErrorCode::InvalidParameter);
+        assert_eq!((out, len), (ptr::null_mut(), 7));
+    }
+
+    #[test]
+    fn write_tags_file_works_in_place_and_checks_paths() {
+        let dir = std::env::temp_dir().join(format!("frustbite-ffi-tags-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tone.flac");
+        std::fs::copy(format!("{FIXTURES}tone.flac"), &file).unwrap();
+        let path = CString::new(file.to_str().unwrap()).unwrap();
+        for title in ["first", "second"] {
+            let request = format!(r#"{{"tags":{{"title":"{title}"}},"cover":"keep"}}"#);
+            let code = unsafe {
+                frustbite_write_tags_file(
+                    path.as_ptr(),
+                    path.as_ptr(),
+                    request.as_ptr(),
+                    request.len(),
+                    ptr::null(),
+                    0,
+                )
+            };
+            assert_eq!(code, FrustbiteErrorCode::Success);
+            assert_eq!(tags_of(&std::fs::read(&file).unwrap())["title"], title);
+        }
+        let empty = CString::new("").unwrap();
+        let bad = CString::new(vec![0xffu8, 0xfe]).unwrap();
+        for (src, dst) in [
+            (&empty, &path),
+            (&path, &empty),
+            (&bad, &path),
+            (&path, &bad),
+        ] {
+            let code = unsafe {
+                frustbite_write_tags_file(
+                    src.as_ptr(),
+                    dst.as_ptr(),
+                    TITLE_REQUEST.as_ptr(),
+                    TITLE_REQUEST.len(),
+                    ptr::null(),
+                    0,
+                )
+            };
+            assert_eq!(code, FrustbiteErrorCode::InvalidPath);
+        }
+        unsafe {
+            assert_eq!(
+                frustbite_write_tags_file(
+                    ptr::null(),
+                    path.as_ptr(),
+                    TITLE_REQUEST.as_ptr(),
+                    TITLE_REQUEST.len(),
+                    ptr::null(),
+                    0
+                ),
+                FrustbiteErrorCode::InvalidPointer
+            );
+            assert_eq!(
+                frustbite_write_tags_file(
+                    path.as_ptr(),
+                    path.as_ptr(),
+                    ptr::null(),
+                    3,
+                    ptr::null(),
+                    0
+                ),
+                FrustbiteErrorCode::InvalidPointer
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     unsafe fn render_encoded(

@@ -73,8 +73,8 @@ external int frustbite_detect_silence(
 @ffi.Native<ffi.Void Function(ffi.Pointer<FrustbiteAudio>)>()
 external void frustbite_free(ffi.Pointer<FrustbiteAudio> audio);
 
-/// Releases a buffer from `frustbite_get_tags_json` or `frustbite_get_cover`. `len` must be
-/// the length it returned. Passing null is a no-op.
+/// Releases a buffer from `frustbite_get_tags_json`, `frustbite_get_cover` or
+/// `frustbite_write_tags`. `len` must be the length it returned. Passing null is a no-op.
 ///
 /// # Safety
 /// `ptr` must be null or a buffer returned by one of those functions with the same `len`, not
@@ -338,7 +338,68 @@ external int frustbite_waveform(
   ffi.Pointer<ffi.Size> out_len,
 );
 
-const int FRUSTBITE_ABI_VERSION = 3;
+/// Returns `src` (`src_len` bytes of a tagged format, or CAF) with its tags rewritten as the
+/// JSON `request` (`request_len` bytes: `{"tags":{..},"cover":"keep"|"set"|"remove",
+/// "coverMime":..,"format":..}`). `cover` (`cover_len` bytes) is the image for `"set"`. On
+/// success `*out` receives `*out_len` bytes to release with `frustbite_free_bytes`. A malformed
+/// or invalid `request` gives `InvalidParameter`, an unsupported container `UnsupportedFormat`,
+/// and a file whose tags cannot be written `DecodingError`.
+///
+/// # Safety
+/// `src` must be valid for reads of `src_len` bytes; `request` and `cover` must be valid for
+/// reads of their lengths (each may be null only when its length is 0); `out` and `out_len`
+/// must be valid for a write.
+@ffi.Native<
+  ffi.Uint32 Function(
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+    ffi.Pointer<ffi.Size>,
+  )
+>()
+external int frustbite_write_tags(
+  ffi.Pointer<ffi.Uint8> src,
+  int src_len,
+  ffi.Pointer<ffi.Uint8> request,
+  int request_len,
+  ffi.Pointer<ffi.Uint8> cover,
+  int cover_len,
+  ffi.Pointer<ffi.Pointer<ffi.Uint8>> out,
+  ffi.Pointer<ffi.Size> out_len,
+);
+
+/// Rewrites the tags of the file `src_path` as the JSON `request` (see `frustbite_write_tags`)
+/// and writes the result to `dst_path`. The two may be the same file, which is then replaced in
+/// one step: a failure leaves it untouched. Both are NUL-terminated UTF-8 paths; a non-UTF-8 or
+/// empty one is `InvalidPath`. Does I/O: call it off the UI thread. Not available on wasm.
+///
+/// # Safety
+/// `src_path` and `dst_path` must be valid NUL-terminated strings; `request` and `cover` must
+/// be valid for reads of their lengths (each may be null only when its length is 0).
+@ffi.Native<
+  ffi.Uint32 Function(
+    ffi.Pointer<ffi.Char>,
+    ffi.Pointer<ffi.Char>,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+    ffi.Pointer<ffi.Uint8>,
+    ffi.Size,
+  )
+>()
+external int frustbite_write_tags_file(
+  ffi.Pointer<ffi.Char> src_path,
+  ffi.Pointer<ffi.Char> dst_path,
+  ffi.Pointer<ffi.Uint8> request,
+  int request_len,
+  ffi.Pointer<ffi.Uint8> cover,
+  int cover_len,
+);
+
+const int FRUSTBITE_ABI_VERSION = 4;
 
 const int FRUSTBITE_FORMAT_DETECT = 4294967295;
 
