@@ -401,7 +401,9 @@ adopted.
 Blank strings count as null; a string with U+0000 is rejected (it breaks RIFF
 `INFO` and CAF). `year` is 1 to 9999; `track`, `trackTotal`, `disc` and
 `discTotal` are 1 to 65535 (the MP4 limit). The cover must be non-empty, of an
-`image/...` MIME type or `application/octet-stream`. The reader's output is
+`image/...` MIME type or `application/octet-stream`; the subtype is non-empty
+printable ASCII without spaces, because ID3v2 stores the type as NUL-terminated
+Latin-1 and a NUL in it would silently corrupt the picture. The reader's output is
 always valid writer input, so `saveAs(..., tags: song.tags, cover: song.cover)`
 cannot fail validation: it reports null for a year above 9999 and a track or
 disc number or total above 65535 (as for 0), cuts text at a NUL, and sniffs an

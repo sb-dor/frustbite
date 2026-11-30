@@ -350,6 +350,17 @@ void main() {
           written,
           cover: AudioCover(data: Uint8List(4), mimeType: 'text/plain'),
         ),
+        for (final mime in [
+          'image/a\u0000\u0003junk',
+          'image/png x',
+          'image/日本',
+          'image/',
+        ])
+          'cover MIME ${mime.codeUnits}': () => Frustbite.writeTags(
+            bytes,
+            written,
+            cover: AudioCover(data: Uint8List(4), mimeType: mime),
+          ),
       };
       for (final MapEntry(key: name, value: call) in bad.entries) {
         expect(call, throwsArgumentError, reason: name);

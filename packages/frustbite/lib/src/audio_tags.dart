@@ -122,9 +122,16 @@ final class AudioCover {
 
 /// Whether a tag write accepts a cover of type [mimeType]: any image type,
 /// and the `application/octet-stream` the reader reports for bytes it does not
-/// recognise, so a cover read from a file can always be written back.
-bool _coverMimeAllowed(String mimeType) =>
-    mimeType.startsWith('image/') || mimeType == 'application/octet-stream';
+/// recognise, so a cover read from a file can always be written back. The
+/// subtype must be non-empty printable ASCII without spaces (ID3v2 stores the
+/// type as NUL-terminated Latin-1).
+bool _coverMimeAllowed(String mimeType) {
+  if (mimeType == 'application/octet-stream') return true;
+  if (!mimeType.startsWith('image/')) return false;
+  final subtype = mimeType.substring('image/'.length);
+  return subtype.isNotEmpty &&
+      subtype.codeUnits.every((unit) => unit > 0x20 && unit < 0x7f);
+}
 
 /// The UTF-8 JSON request of a tag write: [tags] written as given, and the
 /// cover set to [cover], removed ([removeCover]) or kept (neither). [format]

@@ -39,9 +39,14 @@ pub(crate) struct TagRequest {
 }
 
 /// Whether a request may set a cover of type `mime`: any image type, and the
-/// `application/octet-stream` reading reports for bytes it does not recognise.
+/// `application/octet-stream` reading reports for bytes it does not recognise. The subtype must
+/// be non-empty printable ASCII without spaces: ID3v2 stores the type as NUL-terminated
+/// Latin-1, so a NUL or a non-ASCII character would corrupt the picture frame.
 fn cover_mime_allowed(mime: &str) -> bool {
-    mime.starts_with("image/") || mime == "application/octet-stream"
+    match mime.strip_prefix("image/") {
+        Some(subtype) => !subtype.is_empty() && subtype.bytes().all(|b| b.is_ascii_graphic()),
+        None => mime == "application/octet-stream",
+    }
 }
 
 /// Formats frustbite writes tags to with lofty (CAF is handled apart).
@@ -1082,7 +1087,7 @@ mod tests {
         );
 
         type Edit = (&'static str, fn(&mut Value));
-        let edits: [Edit; 18] = [
+        let edits: [Edit; 22] = [
             ("unknown key", |v| v["extra"] = json!(1)),
             ("unknown tag key", |v| v["tags"]["lyrics"] = json!("x")),
             ("no tags", |v| {
@@ -1098,6 +1103,14 @@ mod tests {
             ("negative", |v| v["tags"]["year"] = json!(-1)),
             ("NUL", |v| v["tags"]["genre"] = json!("a\u{0}b")),
             ("text MIME", |v| v["coverMime"] = json!("text/plain")),
+            ("MIME with NUL", |v| {
+                v["coverMime"] = json!("image/a\u{0}\u{3}junk")
+            }),
+            ("MIME with a space", |v| {
+                v["coverMime"] = json!("image/png x")
+            }),
+            ("non-ASCII MIME", |v| v["coverMime"] = json!("image/日本")),
+            ("bare image/", |v| v["coverMime"] = json!("image/")),
             ("set without MIME", |v| v["coverMime"] = Value::Null),
             ("bad cover action", |v| v["cover"] = json!("replace")),
             ("MIME without set", |v| v["cover"] = json!("keep")),

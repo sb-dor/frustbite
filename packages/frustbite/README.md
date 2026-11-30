@@ -532,8 +532,8 @@ data before its first frame and has no ID3 tag needs
 Invalid input throws `ArgumentError` before any native work: a string with
 U+0000 (an empty or whitespace-only string counts as null), a `year` outside
 1 to 9999, a `track`, `trackTotal`, `disc` or `discTotal` outside 1 to 65535,
-an empty cover, a cover whose MIME type is neither `image/...` nor
-`application/octet-stream`, or both `cover:` and `removeCover: true`. Tags and
+an empty cover, a cover whose MIME type is neither `image/...` (a subtype of
+printable ASCII without spaces) nor `application/octet-stream`, or both `cover:` and `removeCover: true`. Tags and
 a cover read from a file always pass: a value outside these ranges reads as
 null, and a cover of an unknown type reads as `application/octet-stream`.
 WebM, unknown data and
