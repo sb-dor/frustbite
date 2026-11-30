@@ -172,14 +172,16 @@ fn year(entries: &[Entry]) -> Option<u32> {
     value[..digits].parse().ok().filter(|&year| year > 0)
 }
 
-/// `N` or `N/T`, with spaces allowed around each number; a part that is not a number is `None`.
+/// `N` or `N/T`, with spaces allowed around each number; a part that is not a positive number
+/// is `None`.
 fn number_pair(entries: &[Entry], key: &[u8]) -> (Option<u32>, Option<u32>) {
     let Some(value) = value(entries, key) else {
         return (None, None);
     };
     let value = String::from_utf8_lossy(value);
     let (number, total) = value.split_once('/').unwrap_or((&value, ""));
-    (number.trim().parse().ok(), total.trim().parse().ok())
+    let positive = |part: &str| part.trim().parse().ok().filter(|&n: &u32| n > 0);
+    (positive(number), positive(total))
 }
 
 fn fields(entries: &[Entry]) -> TagFields {
@@ -211,13 +213,14 @@ pub(crate) fn read_caf_tags<R: Read + Seek>(reader: R) -> Option<TagFields> {
     Some(fields(&parse_info(&chunks.body(&info)?)))
 }
 
-/// `N` or `N/T`; nothing without `N`.
+/// `N`, `N/T`, `0/T` for a total without its number (read back as no number), or nothing.
 fn format_pair(number: Option<u32>, total: Option<u32>) -> Option<String> {
-    let number = number?;
-    Some(match total {
-        Some(total) => format!("{number}/{total}"),
-        None => number.to_string(),
-    })
+    match (number, total) {
+        (Some(number), Some(total)) => Some(format!("{number}/{total}")),
+        (Some(number), None) => Some(number.to_string()),
+        (None, Some(total)) => Some(format!("0/{total}")),
+        (None, None) => None,
+    }
 }
 
 /// The foreign entries of `old`, then `tags` under frustbite's keys. A value containing NUL
@@ -621,12 +624,17 @@ pub(crate) mod tests {
         let with_total = write_caf_tags(&our_caf(), &track(Some(3), Some(12))).unwrap();
         assert_eq!(entry(&with_total, "track number").as_deref(), Some("3/12"));
         assert_eq!(entry(&with_total, "disc number").as_deref(), Some("3/12"));
+        let total_only = write_caf_tags(&our_caf(), &track(None, Some(12))).unwrap();
+        assert_eq!(entry(&total_only, "track number").as_deref(), Some("0/12"));
+        assert_eq!(read(&total_only), Some(track(None, Some(12))));
 
         for (raw, expected) in [
             ("3", track(Some(3), None)),
             ("3/12", track(Some(3), Some(12))),
             (" 3 / 12 ", track(Some(3), Some(12))),
             ("abc", track(None, None)),
+            ("0/12", track(None, Some(12))),
+            ("0", track(None, None)),
         ] {
             let bytes = caf_with_info(&[("track number", raw), ("disc number", raw)]);
             assert_eq!(read(&bytes), Some(expected), "{raw:?}");

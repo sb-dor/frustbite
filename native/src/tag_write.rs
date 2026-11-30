@@ -14,15 +14,15 @@ use serde::Deserialize;
 
 use crate::error::FrustbiteErrorCode as Code;
 use crate::probe::FrustbiteContainer;
-use crate::tags::{TagFields, parse_tagged};
+use crate::tags::{TagFields, io_failure, parse_tagged};
 
 /// What a write does with the pictures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CoverAction {
     /// Pictures stay as they are.
     Keep,
-    /// Replaces the front cover (in a tag without one, the first picture, which reading
-    /// reports as the cover); other pictures stay.
+    /// Replaces the front cover (MP4, whose pictures have no type: the first picture); other
+    /// pictures stay.
     Set { mime: String, data: Vec<u8> },
     /// Removes every picture.
     Remove,
@@ -192,8 +192,8 @@ fn apply_fields(tag: &mut Tag, fields: &TagFields) {
 }
 
 /// Applies the cover action to a tag that holds pictures. The new cover takes the place of the
-/// first front cover, or of the first picture (MP4 pictures have no type: lofty reads them all
-/// as `Other`), so reading reports it; further front covers go.
+/// first front cover (further ones go) or is added next to the other pictures; reading reports
+/// a front cover first.
 fn apply_cover(tag: &mut Tag, cover: &CoverAction) {
     if !matches!(
         tag.tag_type(),
@@ -209,27 +209,39 @@ fn apply_cover(tag: &mut Tag, cover: &CoverAction) {
             }
         }
         CoverAction::Set { mime, data } => {
-            let is_front = |picture: &Picture| picture.pic_type() == PictureType::CoverFront;
-            let index = tag.pictures().iter().position(is_front).unwrap_or(0);
-            // From the end, so `index` (the first front cover) stays where it is.
-            for i in (index + 1..tag.pictures().len()).rev() {
-                if is_front(&tag.pictures()[i]) {
-                    tag.remove_picture(i);
-                }
-            }
             let picture = Picture::unchecked(data.clone())
                 .pic_type(PictureType::CoverFront)
                 .mime_type(MimeType::from_str(mime))
                 .build();
-            tag.set_picture(index, picture);
+            let is_front = |picture: &Picture| picture.pic_type() == PictureType::CoverFront;
+            match tag.pictures().iter().position(is_front) {
+                Some(index) => {
+                    // From the end, so `index` (the first front cover) stays where it is.
+                    for i in (index + 1..tag.pictures().len()).rev() {
+                        if is_front(&tag.pictures()[i]) {
+                            tag.remove_picture(i);
+                        }
+                    }
+                    tag.set_picture(index, picture);
+                }
+                // MP4 pictures have no type (lofty reads them all as `Other`): the first is the
+                // cover. Pushed onto an empty list when there is none.
+                None if tag.tag_type() == TagType::Mp4Ilst => tag.set_picture(0, picture),
+                None => tag.push_picture(picture),
+            }
         }
     }
 }
 
 /// Rewrites the tags of `file` in place with lofty: every tag present gets the request, the
 /// format's primary tag (and for WAV also RIFF `INFO`) is created when missing.
-fn write_lofty<F: FileLike>(file: &mut F, request: &TagRequest) -> Result<(), Code> {
-    let mut tagged = parse_tagged(&mut *file, request.format)?;
+/// With `from_file`, a file system failure is `IoError` (in memory there is none).
+fn write_lofty<F: FileLike>(
+    file: &mut F,
+    request: &TagRequest,
+    from_file: bool,
+) -> Result<(), Code> {
+    let mut tagged = parse_tagged(&mut *file, request.format, from_file)?;
     let file_type = tagged.file_type();
     if !LOFTY_FORMATS.contains(&file_type) {
         return Err(Code::UnsupportedFormat);
@@ -252,9 +264,13 @@ fn write_lofty<F: FileLike>(file: &mut F, request: &TagRequest) -> Result<(), Co
     }
     // A lofty panic here (a hostile file that parsed) counts as unparsable input.
     catch_unwind(AssertUnwindSafe(|| {
-        tagged
-            .save_to(file, WriteOptions::default())
-            .map_err(|_| Code::EncodingError)
+        tagged.save_to(file, WriteOptions::default()).map_err(|e| {
+            if from_file && io_failure(&e) {
+                Code::IoError
+            } else {
+                Code::EncodingError
+            }
+        })
     }))
     .unwrap_or(Err(Code::DecodingError))
 }
@@ -304,7 +320,7 @@ pub(crate) fn write_tags_to_bytes(input: &[u8], request: &TagRequest) -> Result<
         Writer::Caf => write_caf(input, request),
         Writer::Lofty => {
             let mut cursor = Cursor::new(input.to_vec());
-            write_lofty(&mut cursor, request)?;
+            write_lofty(&mut cursor, request, false)?;
             Ok(cursor.into_inner())
         }
     }
@@ -337,7 +353,7 @@ pub(crate) fn write_tags_in_file(
                 .and_then(|_| file.set_len(out.len() as u64))
                 .map_err(|_| Code::IoError)
         }
-        Writer::Lofty => write_lofty(file, request),
+        Writer::Lofty => write_lofty(file, request, true),
     }
 }
 
@@ -472,7 +488,7 @@ mod tests {
     }
 
     fn lofty(bytes: &[u8]) -> TaggedFile {
-        crate::tags::parse_tagged(Cursor::new(bytes), None).unwrap()
+        crate::tags::parse_tagged(Cursor::new(bytes), None, false).unwrap()
     }
 
     #[test]
@@ -563,10 +579,16 @@ mod tests {
             .unwrap()
             .pictures()
             .to_vec();
-        let types: Vec<_> = pictures.iter().map(Picture::pic_type).collect();
-        assert_eq!(types.len(), 2, "{types:?}");
-        assert!(types.contains(&PictureType::CoverBack), "{types:?}");
-        assert!(types.contains(&PictureType::CoverFront), "{types:?}");
+        // The fixture's own picture (type `Other`) and the back cover stay; one front cover.
+        let mut types: Vec<_> = pictures.iter().map(|p| p.pic_type().as_u8()).collect();
+        types.sort_unstable();
+        let expected = [
+            PictureType::Other,
+            PictureType::CoverFront,
+            PictureType::CoverBack,
+        ]
+        .map(|t| t.as_u8());
+        assert_eq!(types, expected);
 
         let removed = write(&input, &request(full(), CoverAction::Remove), "remove");
         assert_eq!(read_back(&removed).1, None);
@@ -754,6 +776,73 @@ mod tests {
         );
     }
 
+    /// `name` with only a back cover in its `tag_type` tag.
+    #[cfg(all(feature = "mp3", feature = "flac"))]
+    fn with_back_cover(name: &str, tag_type: TagType) -> Vec<u8> {
+        let mut tagged = lofty(&fixture(name));
+        let tag = tagged.tag_mut(tag_type).unwrap();
+        while !tag.pictures().is_empty() {
+            tag.remove_picture(0);
+        }
+        tag.push_picture(
+            Picture::unchecked(JPEG.to_vec())
+                .pic_type(PictureType::CoverBack)
+                .mime_type(MimeType::Jpeg)
+                .build(),
+        );
+        let mut out = Cursor::new(fixture(name));
+        tagged.save_to(&mut out, WriteOptions::default()).unwrap();
+        out.into_inner()
+    }
+
+    #[cfg(all(feature = "mp3", feature = "flac"))]
+    #[test]
+    fn set_cover_keeps_a_lone_back_cover() {
+        for (name, tag_type) in [
+            ("tone.mp3", TagType::Id3v2),
+            ("tone.flac", TagType::VorbisComments),
+        ] {
+            let input = with_back_cover(name, tag_type);
+            let jpeg = Some(("image/jpeg".to_owned(), JPEG.to_vec()));
+            assert_eq!(read_back(&input).1, jpeg, "{name}: precondition");
+            let out = write(&input, &request(full(), set_cover("image/png", PNG)), name);
+            let png = Some(("image/png".to_owned(), PNG.to_vec()));
+            assert_eq!(read_back(&out).1, png, "{name}");
+            let tagged = lofty(&out);
+            let mut pictures: Vec<_> = tagged
+                .tag(tag_type)
+                .unwrap()
+                .pictures()
+                .iter()
+                .map(|p| (p.pic_type().as_u8(), p.data().to_vec()))
+                .collect();
+            pictures.sort_unstable();
+            let expected = [
+                (PictureType::CoverFront.as_u8(), PNG.to_vec()),
+                (PictureType::CoverBack.as_u8(), JPEG.to_vec()),
+            ];
+            assert_eq!(pictures, expected, "{name}");
+        }
+    }
+
+    /// Totals without their numbers stay writable; the number reads as `None`, not 0.
+    #[test]
+    fn totals_without_numbers() {
+        let totals = TagFields {
+            track_total: Some(12),
+            disc_total: Some(2),
+            ..TagFields::default()
+        };
+        for name in every_format() {
+            let out = write(
+                &fixture(name),
+                &request(totals.clone(), CoverAction::Keep),
+                name,
+            );
+            assert_eq!(read_back(&out).0, json_of(&totals), "{name}");
+        }
+    }
+
     fn full_json() -> Value {
         json!({
             "tags": {
@@ -857,26 +946,50 @@ mod tests {
         );
     }
 
+    /// A path in the temp folder, removed on drop (also when the test fails).
+    struct TempPath(std::path::PathBuf);
+
+    impl TempPath {
+        fn new(name: &str) -> Self {
+            let file = format!("frustbite_tag_write_{}_{name}", std::process::id());
+            Self(std::env::temp_dir().join(file))
+        }
+
+        /// Writes `bytes`, runs `write_tags_in_file` on the file opened with `options`, and
+        /// returns the result and the file's bytes after it.
+        fn retag(
+            &self,
+            bytes: &[u8],
+            options: &std::fs::OpenOptions,
+            request: &TagRequest,
+        ) -> (Result<(), Code>, Vec<u8>) {
+            std::fs::write(&self.0, bytes).unwrap();
+            let mut file = options.open(&self.0).unwrap();
+            let result = write_tags_in_file(&mut file, request);
+            drop(file);
+            (result, std::fs::read(&self.0).unwrap())
+        }
+    }
+
+    impl Drop for TempPath {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn read_write() -> std::fs::OpenOptions {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true);
+        options
+    }
+
     #[test]
     fn write_in_file_changes_it_in_place() {
-        use std::io::{Read, Seek, Write};
-        let path =
-            std::env::temp_dir().join(format!("frustbite_tag_write_{}.wav", std::process::id()));
         let input = fixture("tone.wav");
-        std::fs::write(&path, &input).unwrap();
         let request = request(full(), set_cover("image/png", PNG));
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .unwrap();
-        write_tags_in_file(&mut file, &request).unwrap();
-        file.rewind().unwrap();
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).unwrap();
-        file.flush().unwrap();
-        drop(file);
-        std::fs::remove_file(&path).unwrap();
+        let path = TempPath::new("in_place.wav");
+        let (result, bytes) = path.retag(&input, &read_write(), &request);
+        assert_eq!(result, Ok(()));
         // lofty orders ID3v2 frames through a `HashSet`, so the bytes differ from run to run.
         let in_memory = write_tags_to_bytes(&input, &request).unwrap();
         assert_eq!(bytes.len(), in_memory.len());
@@ -888,24 +1001,44 @@ mod tests {
     #[cfg(feature = "opus")]
     #[test]
     fn write_in_file_caf_shrinks_it() {
-        use std::io::{Read, Seek};
-        let path =
-            std::env::temp_dir().join(format!("frustbite_tag_write_{}.caf", std::process::id()));
-        let tagged = crate::caf_tags::tests::tagged_caf();
-        std::fs::write(&path, &tagged).unwrap();
         // Removing every field drops the `info` chunk: the file gets shorter.
         let request = request(TagFields::default(), CoverAction::Remove);
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .unwrap();
-        write_tags_in_file(&mut file, &request).unwrap();
-        file.rewind().unwrap();
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).unwrap();
-        drop(file);
-        std::fs::remove_file(&path).unwrap();
+        let path = TempPath::new("shrinks.caf");
+        let tagged = crate::caf_tags::tests::tagged_caf();
+        let (result, bytes) = path.retag(&tagged, &read_write(), &request);
+        assert_eq!(result, Ok(()));
         assert_eq!(bytes, crate::caf_tags::tests::our_caf());
+    }
+
+    #[test]
+    fn write_in_file_read_only_is_io_error() {
+        let mut read_only = std::fs::OpenOptions::new();
+        read_only.read(true);
+        let mut names = vec!["tone.wav", "notags.wav"];
+        if cfg!(feature = "flac") {
+            names.push("tone.flac");
+        }
+        if cfg!(feature = "opus") {
+            names.push("tone_apple.caf");
+        }
+        for name in names {
+            let input = fixture(name);
+            let path = TempPath::new(&format!("read_only_{name}"));
+            let (result, bytes) =
+                path.retag(&input, &read_only, &request(full(), CoverAction::Keep));
+            assert_eq!(result, Err(Code::IoError), "{name}");
+            assert!(bytes == input, "{name}: changed");
+        }
+        // The same failure in memory cannot happen; bad data there stays a data error.
+        let path = TempPath::new("corrupt.bin");
+        let (result, _) = path.retag(
+            &fixture("corrupt.bin"),
+            &read_write(),
+            &request(full(), CoverAction::Keep),
+        );
+        assert!(
+            matches!(result, Err(Code::UnsupportedFormat | Code::DecodingError)),
+            "{result:?}"
+        );
     }
 }

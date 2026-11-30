@@ -3,6 +3,7 @@
 //! Unreadable or absent tags are not an error: they yield empty tags. Only a source that
 //! cannot be opened at all is an `IoError`.
 
+use std::error::Error;
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -64,20 +65,41 @@ fn lofty_type(container: FrustbiteContainer) -> Option<FileType> {
     }
 }
 
+/// Whether a lofty error comes from the file system: a `std::io::Error` in its source chain,
+/// other than the `UnexpectedEof` that data cut short gives.
+pub(crate) fn io_failure(error: &(dyn Error + 'static)) -> bool {
+    let mut source = Some(error);
+    while let Some(error) = source {
+        if let Some(io) = error.downcast_ref::<std::io::Error>() {
+            return io.kind() != std::io::ErrorKind::UnexpectedEof;
+        }
+        source = error.source();
+    }
+    false
+}
+
 /// Parses the tags with lofty, using `hint` when the content does not tell the format. A
 /// format lofty does not know is `UnsupportedFormat`; a file it cannot parse, or a lofty panic
-/// on a hostile file, is `DecodingError` (on wasm32 a panic still traps); a failed read is
-/// `IoError`.
+/// on a hostile file, is `DecodingError` (on wasm32 a panic still traps). With `from_file`, a
+/// file system failure is `IoError`; in memory every failure is the data's.
 pub(crate) fn parse_tagged<R: Read + Seek>(
     reader: R,
     hint: Option<FrustbiteContainer>,
+    from_file: bool,
 ) -> Result<TaggedFile, Code> {
+    let data_error = |error: &(dyn Error + 'static)| {
+        if from_file && io_failure(error) {
+            Code::IoError
+        } else {
+            Code::DecodingError
+        }
+    };
     catch_unwind(AssertUnwindSafe(|| {
         let options = ParseOptions::new().read_properties(false);
         let mut probe = Probe::new(reader)
             .options(options)
             .guess_file_type()
-            .map_err(|_| Code::IoError)?;
+            .map_err(|e| data_error(&e))?;
         if probe.file_type().is_none()
             && let Some(file_type) = hint.and_then(lofty_type)
         {
@@ -86,14 +108,14 @@ pub(crate) fn parse_tagged<R: Read + Seek>(
         if probe.file_type().is_none() {
             return Err(Code::UnsupportedFormat);
         }
-        probe.read().map_err(|_| Code::DecodingError)
+        probe.read().map_err(|e| data_error(&e))
     }))
     .unwrap_or(Err(Code::DecodingError))
 }
 
 /// The tags, or `None` when they are unreadable, so odd tags never fail the call.
 fn read_tagged<R: Read + Seek>(reader: R, hint: Option<FrustbiteContainer>) -> Option<TaggedFile> {
-    parse_tagged(reader, hint).ok()
+    parse_tagged(reader, hint, false).ok()
 }
 
 /// The primary tag first, then the others in file order.
@@ -114,16 +136,14 @@ fn text(tags: &[&Tag], get: impl Fn(&Tag) -> Option<String>) -> Option<String> {
     })
 }
 
+/// The first positive number: a zero (an unset value in some taggers, or the `0/12` of a total
+/// without its number) falls back to the next tag.
 fn number(tags: &[&Tag], get: impl Fn(&Tag) -> Option<u32>) -> Option<u32> {
-    tags.iter().find_map(|tag| get(tag))
+    tags.iter().find_map(|tag| get(tag).filter(|&n| n > 0))
 }
 
-/// The first positive year: a zero year (an unset date in some taggers) falls back to the
-/// next tag.
 fn year(tags: &[&Tag]) -> Option<u32> {
-    number(tags, |t| {
-        t.date().map(|d| u32::from(d.year)).filter(|&y| y > 0)
-    })
+    number(tags, |t| t.date().map(|d| u32::from(d.year)))
 }
 
 fn sniff_mime(data: &[u8]) -> &'static str {
@@ -407,6 +427,20 @@ mod tests {
         other.set_date(date(2026));
         assert_eq!(year(&[&primary, &other]), Some(2026));
         assert_eq!(year(&[&primary]), None);
+    }
+
+    #[test]
+    fn track_zero_in_primary_tag_falls_back_to_next_tag() {
+        use lofty::tag::TagType;
+        let mut primary = Tag::new(TagType::Id3v2);
+        primary.set_track(0);
+        primary.set_disk_total(0);
+        assert_eq!(primary.track(), Some(0), "precondition");
+        let mut other = Tag::new(TagType::Id3v1);
+        other.set_track(3);
+        assert_eq!(number(&[&primary, &other], |t| t.track()), Some(3));
+        assert_eq!(number(&[&primary], |t| t.track()), None);
+        assert_eq!(number(&[&primary], |t| t.disk_total()), None);
     }
 
     /// A reader that panics, standing in for a lofty panic on a hostile file.
