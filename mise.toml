@@ -47,7 +47,7 @@ description = "Check one built library: mise run verify:native <file> <target>"
 run = "tool/verify_native.sh"
 
 [tasks.stage]
-description = "Stage the package outside the repo (needs the 12 libraries, e.g. from CI) into ../frustbite-stage"
+description = "Stage the package outside the repo into ../frustbite-stage (needs the 12 libraries and frustbite.wasm in build/native/, e.g. from CI)"
 dir = "packages/frustbite"
 run = [
   # The stager refuses a non-empty output dir, so a second run needs it gone.

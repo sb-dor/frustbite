@@ -80,7 +80,8 @@ npm run docs:build && npm run docs:check
 scripts/build.sh [output-dir] [target...]
 
 # Stage the package and dry-run the publish (from packages/frustbite/; needs the 12 libraries,
-# e.g. from `dart tool/build.dart libs all`; the stage dir must be outside the repo)
+# e.g. from `dart tool/build.dart libs all`, and `dart tool/build_wasm.dart libs/frustbite.wasm`;
+# the stage dir must be outside the repo)
 dart tool/stage_package.dart --from-dir libs --out ../../../frustbite-stage
 dart tool/check_pubignore.dart ../../../frustbite-stage
 (cd ../../../frustbite-stage && dart pub publish --dry-run)
