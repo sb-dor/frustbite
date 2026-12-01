@@ -9,12 +9,14 @@
 //   dart tool/stage_package.dart --from-release <tag> --out <dir>
 //
 // `--from-dir` takes the output of `tool/build.dart`: `<dir>/<target>/<file>`
-// with the targets of `getNameForTarget` (`macos_arm64`). `--from-release`
-// downloads the flattened release assets (`libfrustbite_macos_arm64.dylib`)
-// with `gh`, un-flattens them and checks them against the release's
-// `checksums.json`; the working tree must be the clean checkout of that tag,
-// since the Dart and Rust sources are staged from it. `--allow-partial` accepts fewer than 12 libraries and is
-// for local testing only; CI never passes it.
+// with the targets of `getNameForTarget` (`macos_arm64`), plus
+// `<dir>/frustbite.wasm` from `tool/build_wasm.dart`. `--from-release`
+// downloads the flattened release assets (`libfrustbite_macos_arm64.dylib`,
+// `frustbite.wasm`) with `gh`, un-flattens them and checks them against the
+// release's `checksums.json`; the working tree must be the clean checkout of that tag,
+// since the Dart and Rust sources are staged from it. `--allow-partial`
+// accepts fewer than 12 libraries and no `frustbite.wasm`, and is for local
+// testing only; CI never passes it.
 //
 // What is staged:
 //   - the git-tracked files of packages/frustbite, minus `test/fixtures/` and
@@ -33,8 +35,10 @@
 //     the hook passes that visible copy to cargo with `--config`. Not
 //     `target/`, `tests/`, `tool/`, cbindgen.toml (the header is generated
 //     by hand, not by the build) or the research notes;
-//   - the libraries as `prebuilt/<os>-<arch>[-sim]/<one file name>`, and
-//     `prebuilt/checksums.json` (sorted keys, `<dir>/<file>` to sha256).
+//   - the libraries as `prebuilt/<os>-<arch>[-sim]/<one file name>`, the web
+//     module as `prebuilt/web/frustbite.wasm` (`dart run frustbite:setup_web`
+//     copies it into an app), and `prebuilt/checksums.json` (sorted keys,
+//     `<dir>/<file>` to sha256).
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -64,6 +68,12 @@ const _cargoConfig = '.cargo/config.toml';
 
 /// The number of libraries a complete package holds.
 final libraryCount = supportedTargets.length;
+
+/// The web module's file name, at the top of a build dir and in a release.
+const wasmFileName = 'frustbite.wasm';
+
+/// The web module's key in `checksums.json`, and its path under `prebuilt/`.
+const wasmKey = 'web/$wasmFileName';
 
 /// Why staging failed. The message is for the user.
 class StageException implements Exception {
@@ -112,7 +122,8 @@ List<StageTarget> get stageTargets => [
 ];
 
 /// Stages the package into [out] from [fromDir] (the layout of
-/// `tool/build.dart`). Returns the staged libraries by their checksum key.
+/// `tool/build.dart`, plus `frustbite.wasm` at its top). Returns the checksums
+/// of the staged libraries and wasm module by their key.
 ///
 /// [packageDir] is `packages/frustbite`; the repository root is two levels
 /// above it. Throws [StageException].
@@ -290,11 +301,15 @@ Map<String, File> _collectLibraries(
   final libraries = <String, File>{};
   for (final entity in fromDir.listSync()) {
     final name = p.basename(entity.path);
+    if (name == wasmFileName && entity is File) {
+      libraries[wasmKey] = entity;
+      continue;
+    }
     final target = known[name];
     if (target == null || entity is! Directory) {
       throw StageException(
         'Unexpected entry ${entity.path} in ${fromDir.path}; expected one '
-        'directory per target (${known.keys.join(', ')}).',
+        'directory per target (${known.keys.join(', ')}) and $wasmFileName.',
       );
     }
     final files = entity.listSync();
@@ -313,12 +328,20 @@ Map<String, File> _collectLibraries(
       if (!libraries.containsKey(target.key)) target.name,
   ];
   if (missing.isNotEmpty && !allowPartial) {
+    final found = libraries.keys.where((key) => key != wasmKey).length;
     throw StageException(
-      'Only ${libraries.length} of $libraryCount libraries; missing '
+      'Only $found of $libraryCount libraries; missing '
       '${missing.join(', ')}. (--allow-partial is for local testing only.)',
     );
   }
-  if (libraries.isEmpty) {
+  if (!libraries.containsKey(wasmKey) && !allowPartial) {
+    throw StageException(
+      'No $wasmFileName in ${fromDir.path}; build it with '
+      '`dart tool/build_wasm.dart`. (--allow-partial is for local testing '
+      'only.)',
+    );
+  }
+  if (libraries.keys.every((key) => key == wasmKey)) {
     throw StageException('No libraries found in ${fromDir.path}');
   }
   return libraries;
@@ -467,6 +490,8 @@ Future<Directory> downloadRelease(
     download.path,
     for (final target in stageTargets) ...['--pattern', target.releaseAsset],
     '--pattern',
+    wasmFileName,
+    '--pattern',
     'checksums.json',
   ]);
   if (result.exitCode != 0) {
@@ -483,8 +508,8 @@ Future<Directory> downloadRelease(
 }
 
 /// Turns the flattened release assets in [assets] into the `<target>/<file>`
-/// tree [tree] and checks every library against the `checksums.json` among
-/// them. Returns [tree].
+/// tree [tree] (with `frustbite.wasm` at its top) and checks every library and
+/// the wasm module against the `checksums.json` among them. Returns [tree].
 Directory unflattenRelease(
   String tag,
   Directory assets,
@@ -501,6 +526,14 @@ Directory unflattenRelease(
     final to = File(p.join(tree.path, target.name, target.fileName));
     _copy(asset, to);
     found[target.key] = sha256.convert(to.readAsBytesSync()).toString();
+  }
+  final wasm = File(p.join(assets.path, wasmFileName));
+  if (wasm.existsSync()) {
+    final to = File(p.join(tree.path, wasmFileName));
+    _copy(wasm, to);
+    found[wasmKey] = sha256.convert(to.readAsBytesSync()).toString();
+  } else if (!allowPartial) {
+    throw StageException('Release $tag has no $wasmFileName');
   }
   final sums = File(p.join(assets.path, 'checksums.json'));
   if (!sums.existsSync()) {
@@ -577,9 +610,11 @@ Future<void> main(List<String> args) async {
       out: Directory(out),
       allowPartial: allowPartial,
     );
+    final libraries = checksums.keys.where((key) => key != wasmKey).length;
+    final wasm = checksums.containsKey(wasmKey) ? 'and' : 'without';
     stdout.writeln(
-      'Staged frustbite in $out: ${checksums.length} of $libraryCount '
-      'libraries.',
+      'Staged frustbite in $out: $libraries of $libraryCount libraries '
+      '$wasm $wasmFileName.',
     );
   } on StageException catch (e) {
     stderr.writeln('stage_package: $e');

@@ -1,3 +1,17 @@
+## Unreleased
+
+- Web setup in one command: the package now carries `frustbite.wasm`
+  (`prebuilt/web/`), and `dart run frustbite:setup_web` copies it into your
+  app's `web/` directory after checking its SHA-256. Run it again after every
+  frustbite upgrade. No more manual download from the GitHub Release (still
+  possible); see the WebAssembly guide.
+- `Frustbite.initialize()` on the web: every error of a module loaded from a
+  URL now says to run `dart run frustbite:setup_web` and links the guide; a
+  failed request (network, CORS) is now a `StateError` too.
+- Fix: the default `frustbite.wasm` is loaded relative to the document's base
+  URL (`<base href>`), not the page URL, so a deep link of a Flutter app with
+  path URLs (`/songs/1`) no longer looks for `/songs/frustbite.wasm`.
+
 ## 0.2.0
 
 Tag writing. The native libraries change: the ABI version is now 4, so an

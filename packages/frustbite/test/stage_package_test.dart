@@ -23,14 +23,19 @@ void main() {
   tearDown(() => scratch.deleteSync(recursive: true));
 
   /// A `tool/build.dart` output dir with a dummy file per target, minus
-  /// [skip] targets.
-  Directory fakeBuild({Set<String> skip = const {}}) {
+  /// [skip] targets, and a dummy `frustbite.wasm` unless [wasm] is false.
+  Directory fakeBuild({Set<String> skip = const {}, bool wasm = true}) {
     final dir = Directory(p.join(scratch.path, 'libs'));
     for (final target in stageTargets) {
       if (skip.contains(target.name)) continue;
       File(p.join(dir.path, target.name, target.fileName))
         ..createSync(recursive: true)
         ..writeAsStringSync('dummy ${target.name}');
+    }
+    if (wasm) {
+      File(p.join(dir.path, wasmFileName))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('dummy wasm');
     }
     return dir;
   }
@@ -45,36 +50,61 @@ void main() {
 
   String staged(String path) => p.join(scratch.path, 'staged', path);
 
-  test('12 libraries give the prebuilt layout and checksums', () async {
-    final checksums = await stage(fakeBuild());
-    expect(checksums, hasLength(12));
+  test(
+    '12 libraries and the wasm give the prebuilt layout and checksums',
+    () async {
+      final checksums = await stage(fakeBuild());
+      expect(checksums, hasLength(13));
 
-    const expected = {
-      'android-arm/libfrustbite.so',
-      'android-arm64/libfrustbite.so',
-      'android-x64/libfrustbite.so',
-      'ios-arm64/libfrustbite.dylib',
-      'ios-arm64-sim/libfrustbite.dylib',
-      'ios-x64-sim/libfrustbite.dylib',
-      'linux-arm64/libfrustbite.so',
-      'linux-x64/libfrustbite.so',
-      'macos-arm64/libfrustbite.dylib',
-      'macos-x64/libfrustbite.dylib',
-      'windows-arm64/frustbite.dll',
-      'windows-x64/frustbite.dll',
-    };
-    final json =
-        jsonDecode(File(staged('prebuilt/checksums.json')).readAsStringSync())
-            as Map<String, Object?>;
-    expect(json.keys.toList(), expected.toList()..sort());
-    for (final key in expected) {
-      expect(File(staged('prebuilt/$key')).existsSync(), isTrue, reason: key);
-    }
-    expect(
-      json['macos-arm64/libfrustbite.dylib'],
-      sha256.convert(utf8.encode('dummy macos_arm64')).toString(),
-    );
-  });
+      const expected = {
+        'android-arm/libfrustbite.so',
+        'android-arm64/libfrustbite.so',
+        'android-x64/libfrustbite.so',
+        'ios-arm64/libfrustbite.dylib',
+        'ios-arm64-sim/libfrustbite.dylib',
+        'ios-x64-sim/libfrustbite.dylib',
+        'linux-arm64/libfrustbite.so',
+        'linux-x64/libfrustbite.so',
+        'macos-arm64/libfrustbite.dylib',
+        'macos-x64/libfrustbite.dylib',
+        'windows-arm64/frustbite.dll',
+        'windows-x64/frustbite.dll',
+        'web/frustbite.wasm',
+      };
+      final json =
+          jsonDecode(File(staged('prebuilt/checksums.json')).readAsStringSync())
+              as Map<String, Object?>;
+      expect(json.keys.toList(), expected.toList()..sort());
+      for (final key in expected) {
+        expect(File(staged('prebuilt/$key')).existsSync(), isTrue, reason: key);
+      }
+      expect(
+        json['macos-arm64/libfrustbite.dylib'],
+        sha256.convert(utf8.encode('dummy macos_arm64')).toString(),
+      );
+      expect(
+        json['web/frustbite.wasm'],
+        sha256.convert(utf8.encode('dummy wasm')).toString(),
+      );
+    },
+  );
+
+  test(
+    'a build dir without frustbite.wasm fails, and nothing is written',
+    () async {
+      await expectLater(
+        stage(fakeBuild(wasm: false)),
+        throwsA(
+          isA<StageException>().having(
+            (e) => e.message,
+            'message',
+            contains('frustbite.wasm'),
+          ),
+        ),
+      );
+      expect(Directory(staged('')).existsSync(), isFalse);
+    },
+  );
 
   test('11 libraries fail, and nothing is written', () async {
     await expectLater(
@@ -95,7 +125,19 @@ void main() {
       fakeBuild(skip: {for (final t in stageTargets.skip(2)) t.name}),
       partial: true,
     );
-    expect(checksums, hasLength(2));
+    expect(checksums, hasLength(3));
+  });
+
+  test('--allow-partial accepts a build dir without the wasm', () async {
+    final checksums = await stage(fakeBuild(wasm: false), partial: true);
+    expect(checksums, hasLength(12));
+    expect(checksums.containsKey(wasmKey), isFalse);
+  });
+
+  test('an unexpected file at the top of the build dir fails', () async {
+    final from = fakeBuild();
+    File(p.join(from.path, 'other.wasm')).writeAsStringSync('x');
+    await expectLater(stage(from), throwsA(isA<StageException>()));
   });
 
   test('an unexpected file in the build dir fails', () async {
@@ -245,6 +287,20 @@ void main() {
         pubignore.writeAsStringSync('$good\n*.dylib\n');
         expect(checkPubignore(Directory(staged(''))), isNotEmpty);
 
+        pubignore.writeAsStringSync('$good\n*.wasm\n');
+        expect(
+          checkPubignore(Directory(staged(''))),
+          contains(contains('excludes prebuilt/web/frustbite.wasm')),
+        );
+
+        pubignore.writeAsStringSync(good);
+        File(staged('prebuilt/web/frustbite.wasm')).deleteSync();
+        expect(
+          checkPubignore(Directory(staged(''))),
+          contains(contains('prebuilt/web/frustbite.wasm is missing')),
+        );
+        File(staged('prebuilt/web/frustbite.wasm')).writeAsStringSync('x');
+
         pubignore.writeAsStringSync(
           good.replaceAll('target/', '').replaceAll('test/fixtures/', ''),
         );
@@ -311,6 +367,9 @@ void main() {
         File(p.join(dir.path, t.releaseAsset)).writeAsBytesSync(bytes);
         sums[t.key] = sha256.convert(bytes).toString();
       }
+      final wasm = utf8.encode('release wasm');
+      File(p.join(dir.path, wasmFileName)).writeAsBytesSync(wasm);
+      sums[wasmKey] = sha256.convert(wasm).toString();
       File(
         p.join(dir.path, 'checksums.json'),
       ).writeAsStringSync(jsonEncode(sums));
@@ -322,7 +381,38 @@ void main() {
     test('un-flattens into the build.dart layout', () async {
       unflattenRelease('t', fakeAssets(), tree(), allowPartial: false);
       final checksums = await stage(tree());
-      expect(checksums, hasLength(12));
+      expect(checksums, hasLength(13));
+      expect(
+        checksums[wasmKey],
+        sha256.convert(utf8.encode('release wasm')).toString(),
+      );
+    });
+
+    test('a release without frustbite.wasm or with a wrong one fails', () {
+      final dir = fakeAssets();
+      final wasm = File(p.join(dir.path, wasmFileName));
+      wasm.writeAsStringSync('x');
+      expect(
+        () => unflattenRelease('t', dir, tree(), allowPartial: false),
+        throwsA(
+          isA<StageException>().having(
+            (e) => e.message,
+            'message',
+            contains('web/frustbite.wasm does not match'),
+          ),
+        ),
+      );
+      wasm.deleteSync();
+      expect(
+        () => unflattenRelease('t', dir, tree(), allowPartial: false),
+        throwsA(
+          isA<StageException>().having(
+            (e) => e.message,
+            'message',
+            contains('has no frustbite.wasm'),
+          ),
+        ),
+      );
     });
 
     test('a mismatching checksum fails', () {

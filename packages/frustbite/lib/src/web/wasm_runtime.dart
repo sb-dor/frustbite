@@ -60,6 +60,7 @@ JSObject _guard(JSObject exports) {
 extension type _Response._(JSObject _) implements JSObject {
   external bool get ok;
   external int get status;
+  external String get url;
   external JSPromise<JSArrayBuffer> arrayBuffer();
 }
 
@@ -236,10 +237,17 @@ final class WasmRuntime {
   /// Whether an export trapped; the instance is then unusable.
   bool get isTrapped => _trapped;
 
+  /// How to get the right module, appended to every load error.
+  static const setupHint =
+      'Put the frustbite.wasm of this frustbite version next to the page: run '
+      '`dart run frustbite:setup_web` in your app '
+      '(https://sb-dor.github.io/frustbite/webassembly).';
+
   /// Fetches and instantiates the module, then checks its ABI version.
   ///
   /// Pass at most one of [wasmUri] and [wasmBytes]. With neither, the module is
-  /// fetched from `frustbite.wasm` next to the page. Throws [StateError] if
+  /// fetched from `frustbite.wasm` relative to the document's base URL (the
+  /// `<base href>` of a Flutter app, else the page). Throws [StateError] if
   /// the module cannot be loaded or its ABI does not match this package.
   static Future<WasmRuntime> load({Uri? wasmUri, Uint8List? wasmBytes}) async {
     if (wasmUri != null && wasmBytes != null) {
@@ -249,12 +257,25 @@ final class WasmRuntime {
     if (wasmBytes != null) {
       bytes = wasmBytes.toJS;
     } else {
-      final uri = wasmUri ?? Uri.base.resolve('frustbite.wasm');
-      final response = await _fetch(uri.toString()).toDart;
-      if (!response.ok) {
+      // A relative URL resolves against the document's base URL, so a deep
+      // link of a Flutter app with path URLs (`/songs/1`) still loads
+      // `/frustbite.wasm` under `<base href="/">`, not `/songs/frustbite.wasm`.
+      final url = wasmUri?.toString() ?? 'frustbite.wasm';
+      final _Response response;
+      try {
+        response = await _fetch(url).toDart;
+      } catch (error) {
+        // A network, CORS or scheme error rejects the fetch.
         throw StateError(
-          'Failed to load the Frustbite WebAssembly module from $uri: '
-          'HTTP ${response.status}',
+          'Failed to load the Frustbite WebAssembly module from $url: '
+          '$error. $setupHint',
+        );
+      }
+      if (!response.ok) {
+        final where = response.url.isEmpty ? url : response.url;
+        throw StateError(
+          'Failed to load the Frustbite WebAssembly module from $where: '
+          'HTTP ${response.status}. $setupHint',
         );
       }
       bytes = await response.arrayBuffer().toDart;
@@ -265,8 +286,10 @@ final class WasmRuntime {
       final source = await _instantiate(bytes, JSObject()).toDart;
       exports = _Exports._(_guard(source.instance.exports));
     } catch (error) {
+      // A server may answer a missing file with a page instead of a 404.
+      final hint = wasmBytes == null ? ' $setupHint' : '';
       throw StateError(
-        'Failed to instantiate the Frustbite WebAssembly module: $error',
+        'Failed to instantiate the Frustbite WebAssembly module: $error.$hint',
       );
     }
     final int version;
@@ -274,11 +297,15 @@ final class WasmRuntime {
       version = exports.abiVersion();
     } catch (error) {
       throw StateError(
-        'Frustbite WASM has no usable ABI version. Rebuild or download the '
-        'frustbite.wasm matching this Frustbite package. Cause: $error',
+        'Frustbite WASM has no usable ABI version. $setupHint Cause: $error',
       );
     }
-    checkFrustbiteAbi(version);
+    if (version != frustbiteAbiVersion) {
+      throw StateError(
+        'Frustbite ABI mismatch: expected $frustbiteAbiVersion, got $version '
+        '(frustbite.wasm is from another frustbite version). $setupHint',
+      );
+    }
     return WasmRuntime._(exports);
   }
 

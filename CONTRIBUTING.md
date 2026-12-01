@@ -97,9 +97,9 @@ libraries, `frustbite.wasm`, `THIRD_PARTY_LICENSES.md` and `checksums.json`.
 Publishing to pub.dev stays manual, by the author. Check out the tag first:
 `stage_package.dart --from-release` refuses unless the tag exists, `HEAD` is
 the tag's commit, `packages/frustbite` and `native` are clean, and the tag
-matches the `pubspec.yaml` version. It downloads the 12 libraries with `gh`
-(they must match the release's `checksums.json`) and stages the package
-outside the repository:
+matches the `pubspec.yaml` version. It downloads the 12 libraries and
+`frustbite.wasm` with `gh` (they must match the release's `checksums.json`)
+and stages the package outside the repository:
 
 ```sh
 git fetch --tags && git checkout frustbite-vX.Y.Z
@@ -118,8 +118,9 @@ not go into a published package.
 The same staging and dry run run on every pull request and manual run of the
 workflow, from that run's own build artifacts. The published package bundles
 the libraries under `prebuilt/` (verified by the hook against
-`prebuilt/checksums.json`) and the crate under `rust/`; nothing is downloaded
-at build time.
+`prebuilt/checksums.json`), `frustbite.wasm` as `prebuilt/web/frustbite.wasm`
+(copied into web apps by `dart run frustbite:setup_web`) and the crate under
+`rust/`; nothing is downloaded at build time.
 
 Design decisions and their status are in [docs/DECISIONS.md](docs/DECISIONS.md),
 planned work in [docs/ROADMAP.md](docs/ROADMAP.md).
