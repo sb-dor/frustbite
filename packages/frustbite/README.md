@@ -171,7 +171,8 @@ target. The build is offline and hermetic: nothing is downloaded, no Rust
 toolchain is needed, and the hook verifies each library against the SHA-256 in
 `prebuilt/checksums.json` before it is used. Supported platforms: Android, iOS,
 Linux (glibc-based distributions with glibc ≥ 2.17; not musl), macOS, Windows
-and the web.
+and the web. The web needs one extra command, `dart run frustbite:setup_web`
+(see [Web](#web)).
 
 ## Platform requirements
 
@@ -550,14 +551,29 @@ Ogg and CAF into memory whole. Bounded memory for those comes with streaming.
 
 ## Web
 
-Download `frustbite.wasm` from the GitHub Release `frustbite-v<version>`
-matching the package version (for example `frustbite-v0.2.0`) and put it in the
-web root, then initialize before first use:
+On the web, frustbite runs as `frustbite.wasm`, which has to sit next to your
+page. The package carries it; one command copies it into your app's `web/`
+directory. Run it from the root of your app (the directory with its
+`pubspec.yaml`), and again after every frustbite upgrade, because the module
+must match the package version:
+
+```bash
+dart run frustbite:setup_web
+```
+
+Then initialize before the first use, in a Flutter app before `runApp`:
 
 ```dart
-await Frustbite.initialize();
+await Frustbite.initialize(); // loads web/frustbite.wasm; a no-op elsewhere
 final audio = Frustbite.fromMemory(bytes);
 ```
+
+`flutter build web` copies `web/frustbite.wasm` into `build/web/`, so it ships
+with the site. If `initialize` fails, its error says what to run. Other
+locations (`--out` and `wasmUri`), manual download from the
+[GitHub Releases](https://github.com/sb-dor/frustbite/releases) and
+troubleshooting are in the
+[WebAssembly guide](https://sb-dor.github.io/frustbite/webassembly).
 
 `fromFile`, `saveWav`, `saveAs` and `writeTagsToFile` throw `UnsupportedError`
 on the web (use `toWav`, `encode` or `writeTags`). On pages whose CSP forbids
@@ -650,7 +666,8 @@ for the full table, including the rows where Frustbite is slower.
 4. **Large files and CLI.** Streaming decode as a `Stream` of PCM chunks and a
    `frustbite info|waveform|convert|trim` command line tool.
 5. **Publishing (done).** Releases with prebuilt binaries for all 12 native
-   targets, and `frustbite.wasm` on each GitHub Release.
+   targets, and `frustbite.wasm` in the package (`dart run
+   frustbite:setup_web`) and on each GitHub Release.
 
 ## License
 

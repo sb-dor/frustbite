@@ -226,17 +226,37 @@ void main() {
         throwsStateError,
       );
       // A valid module without the ABI export.
+      // Every load error says how to get the right module.
+      const setup = 'dart run frustbite:setup_web';
       await expectLater(
         Frustbite.initialize(wasmBytes: _module([])),
-        throwsA(_stateError(contains('no usable ABI version'))),
+        throwsA(
+          _stateError(
+            allOf(contains('no usable ABI version'), contains(setup)),
+          ),
+        ),
       );
       await expectLater(
         Frustbite.initialize(wasmBytes: abiTwoModule()),
-        throwsA(_stateError(contains('expected $frustbiteAbiVersion, got 2'))),
+        throwsA(
+          _stateError(
+            allOf(
+              contains('expected $frustbiteAbiVersion, got 2'),
+              contains(setup),
+            ),
+          ),
+        ),
       );
       await expectLater(
         Frustbite.initialize(wasmUri: Uri.parse('missing.wasm')),
-        throwsStateError,
+        throwsA(_stateError(allOf(contains('HTTP 404'), contains(setup)))),
+      );
+      // A rejected fetch (here an unsupported scheme) is a StateError too.
+      await expectLater(
+        Frustbite.initialize(
+          wasmUri: Uri.parse('ftp://frustbite.invalid/frustbite.wasm'),
+        ),
+        throwsA(_stateError(allOf(contains('ftp://'), contains(setup)))),
       );
       expect(
         () => Frustbite.fromMemory(fixtures['tone.mp3']!),

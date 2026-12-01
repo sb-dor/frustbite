@@ -131,7 +131,9 @@ jobs:
       - run: rustup toolchain install
         working-directory: native/
       - run: dart pub get
-      - run: dart tool/build_wasm.dart test/frustbite.wasm
+      # --release-paths: this module is released and published (as
+      # prebuilt/web/frustbite.wasm), so it carries no runner paths.
+      - run: dart tool/build_wasm.dart --release-paths test/frustbite.wasm
       # Only the wasm test runs in the browser; the other tests use dart:io.
       - run: dart test -p chrome test/frustbite_wasm_test.dart
       - run: dart test -p chrome --compiler dart2wasm test/frustbite_wasm_test.dart
@@ -230,10 +232,11 @@ jobs:
           if-no-files-found: error
 
   # Stages the package exactly as it would be published, from the libraries
-  # this run built, and dry-runs `dart pub publish` on it. Runs on pull
-  # requests and manual runs too, so staging is tested before any tag.
+  # and the wasm module this run built, and dry-runs `dart pub publish` on it.
+  # Runs on pull requests and manual runs too, so staging is tested before any
+  # tag.
   stage:
-    needs: build
+    needs: [build, wasm]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -248,8 +251,15 @@ jobs:
           pattern: asset-*
           merge-multiple: true
           path: packages/frustbite/libs/
+      # libs/frustbite.wasm: staged as prebuilt/web/frustbite.wasm, which
+      # `dart run frustbite:setup_web` copies into an app.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm
+          path: packages/frustbite/libs/
       - run: dart pub get
-      # Fails with fewer than 12 libraries; --allow-partial is never used here.
+      # Fails with fewer than 12 libraries or without frustbite.wasm;
+      # --allow-partial is never used here.
       - name: Stage the package
         run: dart tool/stage_package.dart --from-dir libs --out "$RUNNER_TEMP/frustbite"
       - name: Check the staged .pubignore

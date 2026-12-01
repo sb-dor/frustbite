@@ -8,7 +8,7 @@
 //   - there is a `.pubignore`;
 //   - no file under `prebuilt/` or `rust/` is ignored or hidden (pub leaves
 //     dot files and directories out of the archive, whatever the ignore
-//     files say);
+//     files say), and `prebuilt/web/frustbite.wasm` is there;
 //   - `rust/target/` (a cargo build dir) and `test/fixtures/` are ignored.
 //
 //   dart tool/check_pubignore.dart <staged dir>
@@ -54,7 +54,11 @@ List<String> checkPubignore(Directory staged) {
       }
     }
   }
-  for (final path in ['rust/Cargo.lock', 'rust/cargo-config.toml']) {
+  for (final path in [
+    'prebuilt/web/frustbite.wasm',
+    'rust/Cargo.lock',
+    'rust/cargo-config.toml',
+  ]) {
     if (!File(p.joinAll([staged.path, ...path.split('/')])).existsSync()) {
       problems.add('$path is missing from the staged package.');
     }

@@ -46,7 +46,8 @@ too; see [Writing tags](/reading-audio#writing-tags).
   are unaffected.
 - **The `format:` hint is advisory.** Content detection wins, and a wrong hint
   is not an error.
-- **Web.** See [WebAssembly](/webassembly): you supply `frustbite.wasm`,
+- **Web.** See [WebAssembly](/webassembly): `dart run frustbite:setup_web`
+  copies `frustbite.wasm` into your app,
   `*Async` methods still run on the main thread, and under dart2wasm with a
   CSP that forbids `unsafe-eval` a Rust panic escapes as a raw JavaScript
   error.

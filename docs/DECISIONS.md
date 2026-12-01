@@ -4,8 +4,8 @@ The rulings that shaped frustbite, with their status. Stage 1 rulings (R1 to
 R27) were made while building the reading stage; the distribution rulings (D-A
 to D-L, plus two deviations) came with distribution v2 (version 0.0.2). The editing
 rulings (E-A to E-H) came with stage 2, the encoding rulings (W-A to W-H)
-with the FLAC and Opus encoders of stage 3, and the tag writing rulings (T-A to
-T-K) with the second half of stage 3.
+with the FLAC and Opus encoders of stage 3, the tag writing rulings (T-A to
+T-K) with the second half of stage 3, and the web setup ruling (S-A) after it.
 
 Status: **adopted** (in force), **superseded** (replaced by a later entry),
 **lifted** (the restriction no longer applies).
@@ -121,7 +121,8 @@ CI also stages the package and runs `dart pub publish --dry-run` on the staged
 copy, on pull requests too. Publishing stays manual, by the author.
 `tool/stage_package.dart (--from-dir <dir> | --from-release <tag>) --out <dir>`
 builds the staged package outside the repository (see the deviation below for
-what `--from-release` checks). It fails with fewer than 12 libraries.
+what `--from-release` checks). It fails with fewer than 12 libraries (and,
+since S-A, without `frustbite.wasm`).
 `tool/check_pubignore.dart` checks the staged `.pubignore` keeps `prebuilt/` and
 `rust/` and drops `rust/target/`. Status: adopted.
 
@@ -512,3 +513,49 @@ only). `FRUSTBITE_ABI_VERSION` and `frustbiteAbiVersion` are 4, and
 and no new dependency. The code is in `native/src/tag_write.rs` and
 `native/src/caf_tags.rs`. Save time is composed in Dart (encode, then
 `writeTags` on the bytes); `render_encoded` is unchanged. Status: adopted.
+
+## Web setup
+
+### S-A. The package carries `frustbite.wasm`; `dart run frustbite:setup_web` copies it
+
+Build hooks cannot add files to a web build, so a web app has to serve
+`frustbite.wasm` itself. Until now the user downloaded it from the GitHub
+Release of their version by hand, and only the docs site said so. Now:
+
+- the staged package carries the module as `prebuilt/web/frustbite.wasm`, and
+  `prebuilt/checksums.json` lists it under `web/frustbite.wasm` (about 3.4 MB
+  more in the package; no native app gets it, the hook picks only its own
+  library). `tool/stage_package.dart` takes it from `<dir>/frustbite.wasm`
+  (`--from-dir`) or the release asset `frustbite.wasm` (`--from-release`, checked
+  against the release's `checksums.json`), and fails without it; the CI stage
+  job downloads the `wasm` artifact for it. `tool/check_pubignore.dart` checks
+  the file is published;
+- `bin/setup_web.dart` (`dart run frustbite:setup_web [--out <path>]`, logic in
+  `lib/src/setup_web.dart`) copies it from the resolved package into
+  `web/frustbite.wasm` of the app after checking its SHA-256, leaves an
+  identical file alone, replaces another version's, and writes through a
+  temporary file and a rename. Without `web/` (and without `--out`) it fails
+  and says how to add web support; a path or git dependency, which has no
+  `prebuilt/`, gets the `tool/build_wasm.dart` instructions;
+- `--out` takes a file path, or a directory (existing, or ending with a
+  separator) that gets `frustbite.wasm`; write errors are reported without a
+  stack trace, and the temporary file never stays;
+- the CI build of the released module uses `tool/build_wasm.dart
+  --release-paths` (the remapping of `tool/build.dart`, see "Deviation: release
+  binaries carry no build machine paths"), since the module
+  is now published on pub.dev; `build_wasm.dart` builds with `--locked`;
+- `initialize` fetches the default `frustbite.wasm` by a relative URL, so it
+  resolves against the document's base URL (`<base href>`) rather than
+  `Uri.base`: a deep link of a Flutter app with path URLs used to look for
+  `/route/frustbite.wasm`. A rejected fetch (network, CORS, scheme) is now a
+  `StateError` too. Every error of a module loaded from a URL (rejected fetch,
+  HTTP error, failed instantiation, no ABI export, ABI mismatch) carries the
+  hint to run the command and a link to the WebAssembly guide.
+
+Considered and rejected: downloading the module from the GitHub Release in the
+command (needs the network and GitHub at build time, and a release asset can
+change after publishing, while the pub.dev package cannot); embedding the
+module in the Dart code (about 4.5 MB more JavaScript, not cacheable on its
+own); loading it from a CDN by default (a third party in every page load).
+The release still carries `frustbite.wasm` for manual download. No ABI change.
+Status: adopted.

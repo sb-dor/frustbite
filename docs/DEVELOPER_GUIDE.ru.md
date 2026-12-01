@@ -628,12 +628,13 @@ hooks:
 
 ```text
 frustbite-0.2.0 (на pub.dev)
-├─ lib/ hook/ …                 Dart-код и hook
+├─ lib/ hook/ bin/ …            Dart-код, hook и setup_web
 ├─ prebuilt/
 │  ├─ android-arm/libfrustbite.so
 │  ├─ android-arm64/libfrustbite.so
 │  ├─ … (всего 12 папок)
 │  ├─ windows-x64/frustbite.dll
+│  ├─ web/frustbite.wasm        для веба; его копирует dart run frustbite:setup_web
 │  └─ checksums.json            {"android-arm/libfrustbite.so": "<sha256>", …}
 └─ rust/                        копия native/ для сборки из исходников
    ├─ Cargo.toml, Cargo.lock, build.rs, src/
@@ -674,6 +675,7 @@ frustbite/
 ├─ packages/
 │  ├─ frustbite/                   ← публикуемый Dart-пакет
 │  │  ├─ hook/build.dart           build hook (раздел 5)
+│  │  ├─ bin/setup_web.dart        dart run frustbite:setup_web (раздел 9)
 │  │  ├─ lib/frustbite.dart        публичные экспорты
 │  │  ├─ lib/src/                  реализация (раздел 8)
 │  │  ├─ tool/                     build.dart, build_wasm.dart, generate_bindings.dart,
@@ -993,7 +995,9 @@ cd packages/frustbite && dart tool/build_wasm.dart web/frustbite.wasm
 
 - нет `fromFile`, только `fromMemory`;
 - `*Async` в браузере просто откладывают работу, но всё равно выполняют её в главном потоке;
-- пользователь сам кладёт `frustbite.wasm` из GitHub Release рядом со своим сайтом.
+- приложение должно отдавать `frustbite.wasm` рядом со своей страницей: пакет
+  несёт его в `prebuilt/web/`, а `dart run frustbite:setup_web` копирует его
+  в `web/` приложения (решение S-A).
 
 ---
 
@@ -1225,8 +1229,9 @@ pub.dev могли бы попасть исходники, не совпадаю
   `docs/content/index.mdx` и `docs/content/01-getting-started.mdx`, а также
   пример тега `frustbite-vX.Y.Z` в README и `docs/content/04-webassembly.mdx`.
   Удобно искать так (подставьте прежнюю версию): `grep -rn "0\.1\.0" README.md docs packages native`.
-  Строки-история вроде «Editing (0.0.3)» и «stage 2 … 0.0.3» в ROADMAP не
-  трогайте.
+  Строки-история вроде «Editing (0.0.3)» и «stage 2 … 0.0.3» в ROADMAP и
+  «frustbite 0.2.0 and older have no `setup_web` command» в
+  `docs/content/04-webassembly.mdx` не трогайте.
 - **Даже если Rust не менялся,** версию в `native/Cargo.toml` всё равно
   поднимаем. Preflight в `build_release.yaml` падает, если версии крейта и
   pubspec различаются. Обновить lock: `cd native && cargo update -p frustbite --offline`.
@@ -1234,8 +1239,8 @@ pub.dev могли бы попасть исходники, не совпадаю
   ошибка `is not empty`). Удобно взять новую, например
   `../frustbite-stage-X.Y.Z`, и удалить её после публикации.
 - **Перед `pub publish`** запустите `dart pub publish --dry-run` в этой папке.
-  Должно быть `0 warnings`, архив весит около 18 МБ.
-- **Загрузка** 18 МБ занимает примерно 30 секунд. Потом pub.dev пишет
+  Должно быть `0 warnings`, архив весит около 26 МБ.
+- **Загрузка** 26 МБ занимает примерно 30 секунд. Потом pub.dev пишет
   `Successfully uploaded … it may take up-to 10 minutes`. Проверить, что
   версия вышла:
   `curl -s https://pub.dev/api/packages/frustbite | python3 -c "import sys,json; print(json.load(sys.stdin)['latest']['version'])"`.

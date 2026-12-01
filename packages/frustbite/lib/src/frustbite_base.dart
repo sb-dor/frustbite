@@ -55,7 +55,9 @@ final class Frustbite {
   ///
   /// On web, call and await this before any other use, or that use throws
   /// [StateError]. With no argument, `frustbite.wasm` is fetched relative to
-  /// the page; pass [wasmUri] or [wasmBytes] (not both) to load it from
+  /// the document's base URL (in a Flutter app, next to `index.html`; `dart
+  /// run frustbite:setup_web` puts it there). Pass [wasmUri] (relative URLs
+  /// resolve the same way) or [wasmBytes] (not both) to load it from
   /// elsewhere. Throws [StateError] if the module cannot be loaded or does not
   /// match this package's ABI; a failed load can be retried. If the engine
   /// traps (reported as [UnknownFrustbiteException]), every later call throws

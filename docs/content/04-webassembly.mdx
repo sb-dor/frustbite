@@ -3,20 +3,85 @@ title: WebAssembly
 description: Load Frustbite and read audio bytes in browser applications.
 ---
 
-Browser builds use the same Dart API backed by `frustbite.wasm`.
+Browser builds use the same Dart API, backed by `frustbite.wasm`: the same
+Rust engine, compiled to WebAssembly. The browser downloads this file when your
+page starts, so it has to be served with your site, next to `index.html`.
 
-## Add the module
+Native platforms need no setup: the build hook adds the right library on its
+own. The web needs one extra step, because build hooks cannot add files to a web
+build yet. Packages with a WebAssembly part, such as
+[sqlite3](https://pub.dev/packages/sqlite3), work the same way.
 
-Download `frustbite.wasm` from the GitHub Release matching your Frustbite
-package version (tag `frustbite-v<version>`, for example `frustbite-v0.2.0`)
-and place it in the application's web root. Frustbite does not
-bundle it for you.
+## Set up a web app
 
-Initialize Frustbite before opening a source:
+Steps 1 to 3 are done once. Step 2 is repeated after every frustbite upgrade.
+
+> `setup_web` comes with the first frustbite release after 0.2.0. With
+> frustbite 0.2.0, download the file by hand instead of step 2: see
+> [Without the command](#other-options).
+
+**1. Add the package.**
+
+```bash
+flutter pub add frustbite
+```
+
+In a Dart web app without Flutter, use `dart pub add frustbite`; everything
+below works the same, with `web/` as the directory that is served.
+
+**2. Copy `frustbite.wasm` into `web/`.** From the root of your app (the
+directory with its `pubspec.yaml`), run:
+
+```bash
+dart run frustbite:setup_web
+```
+
+```text
+Copied frustbite.wasm (frustbite <version>) to web/frustbite.wasm.
+```
+
+The package from pub.dev carries `frustbite.wasm` for its own version, so the
+command needs no network: it checks the file against the checksum in the
+package and copies it to `web/frustbite.wasm`. Running it again is safe; it
+reports `already up to date` when nothing changed. Commit
+`web/frustbite.wasm` with your app, or run the command in CI before
+`flutter build web`.
+
+Like any `dart run`, the command first runs the build hooks of your
+dependencies. That is quick with the prebuilt libraries; if your app sets
+frustbite's `source: build` or `formats:` options, it means a cargo build for
+your machine first.
+
+**3. Initialize before the first call.** In a Flutter app, before `runApp`:
 
 ```dart
-await Frustbite.initialize();
+import 'package:flutter/material.dart';
+import 'package:frustbite/frustbite.dart';
 
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Loads web/frustbite.wasm on the web; does nothing on other platforms.
+  await Frustbite.initialize();
+  runApp(const MyApp());
+}
+```
+
+**4. Run or build as usual.**
+
+```bash
+flutter run -d chrome
+```
+
+```bash
+flutter build web
+```
+
+Flutter copies everything in `web/` to `build/web/`, so `frustbite.wasm` ships
+with your site. `initialize` loads it relative to the page's base URL (the
+`<base href>` in Flutter's `index.html`), so deep links such as `/songs/1` with
+path URLs work too. Then use frustbite with bytes:
+
+```dart
 final audio = Frustbite.fromMemory(bytes);
 try {
   final waveform = audio.waveform(buckets: 200);
@@ -25,24 +90,59 @@ try {
 }
 ```
 
-By default, Frustbite fetches `frustbite.wasm` relative to the page. You can
-supply a different URL or provide the module bytes directly:
+## After upgrading frustbite
 
-```dart
-await Frustbite.initialize(wasmUri: Uri.parse('/assets/frustbite.wasm'));
+Run `dart run frustbite:setup_web` again. The module must come from the same
+frustbite version as the Dart code; with an older one, `initialize` throws a
+`StateError` that says `ABI mismatch`.
 
-// Or:
-await Frustbite.initialize(wasmBytes: wasmBytes);
+## If `initialize` fails
+
+When `initialize` cannot load the module from a URL, its `StateError` says to
+run `dart run frustbite:setup_web` and links this page.
+
+| Error | Cause | Fix |
+|---|---|---|
+| `HTTP 404` | there is no `frustbite.wasm` next to the page | run `dart run frustbite:setup_web`, rebuild |
+| `ABI mismatch` | `frustbite.wasm` is from another frustbite version | run `dart run frustbite:setup_web` again, rebuild |
+| `Failed to instantiate` | the server sent something else, often `index.html` for a missing file | check that `frustbite.wasm` is deployed next to `index.html` |
+| `Failed to load ...` without `HTTP` | the request itself failed: network, CORS, or a `file://` page | serve the site over HTTP(S), from the same origin as the module |
+| `There is no web/ directory` (from the command) | the app has no web support, or the command ran outside the app root | run it from the app root; add web support with `flutter create --platforms web .` |
+
+## Other options
+
+**Another location.** `--out` takes a file path, or a directory to put
+`frustbite.wasm` in, relative to the app. Then tell `initialize` where the
+module is (a relative URL resolves against the page's base URL):
+
+```bash
+dart run frustbite:setup_web --out web/wasm/frustbite.wasm
 ```
 
-`initialize` is a no-op on native platforms, so you can call it
-unconditionally. A failed load can be retried. If the module does not match the
-package's ABI, `initialize` throws `StateError`.
+```dart
+await Frustbite.initialize(wasmUri: Uri.parse('wasm/frustbite.wasm'));
+```
 
-To build the module yourself, run `dart tool/build_wasm.dart <output.wasm>`
-from `packages/frustbite` in a git checkout of the repository. This does not
-work from the pub.dev package, because `tool/` is not published; pub.dev users
-download `frustbite.wasm` from the release.
+You can also pass the module's bytes directly:
+`Frustbite.initialize(wasmBytes: bytes)`.
+
+**Without the command.** Download `frustbite.wasm` by hand from the
+[GitHub Release](https://github.com/sb-dor/frustbite/releases) of your exact
+version (tag `frustbite-v<version>`, for example
+[`frustbite-v0.2.0`](https://github.com/sb-dor/frustbite/releases/tag/frustbite-v0.2.0))
+and put it in `web/`. frustbite 0.2.0 and older have no `setup_web` command,
+so this is the way for them.
+
+**A path or git dependency.** Only the package from pub.dev carries
+`frustbite.wasm`. With a checkout, build it (needs Rust and the
+`wasm32-unknown-unknown` target), in `packages/frustbite`:
+
+```bash
+dart tool/build_wasm.dart <your app>/web/frustbite.wasm
+```
+
+`initialize` does nothing on native platforms, so you can call it
+unconditionally. A failed load can be retried.
 
 ## Browser API limits
 
@@ -71,9 +171,3 @@ dart2wasm escapes as a raw JavaScript error instead of
 that catches `FrustbiteException` will not see this one. If your page has such
 a CSP, treat unexpected JavaScript errors from Frustbite calls as engine
 failures.
-
-## Flutter
-
-In a Flutter web app, copy `frustbite.wasm` into `web/` and call
-`await Frustbite.initialize()` before `runApp`. The repository's showcase app
-does exactly this.

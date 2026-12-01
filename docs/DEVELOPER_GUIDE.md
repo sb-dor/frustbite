@@ -626,12 +626,13 @@ hooks:
 
 ```text
 frustbite-0.2.0 (on pub.dev)
-├─ lib/ hook/ …                 Dart code and the hook
+├─ lib/ hook/ bin/ …            Dart code, the hook and setup_web
 ├─ prebuilt/
 │  ├─ android-arm/libfrustbite.so
 │  ├─ android-arm64/libfrustbite.so
 │  ├─ … (12 folders in total)
 │  ├─ windows-x64/frustbite.dll
+│  ├─ web/frustbite.wasm        for the web; dart run frustbite:setup_web copies it
 │  └─ checksums.json            {"android-arm/libfrustbite.so": "<sha256>", …}
 └─ rust/                        a copy of native/ for building from source
    ├─ Cargo.toml, Cargo.lock, build.rs, src/
@@ -672,6 +673,7 @@ frustbite/
 ├─ packages/
 │  ├─ frustbite/                   ← the published Dart package
 │  │  ├─ hook/build.dart           build hook (section 5)
+│  │  ├─ bin/setup_web.dart        dart run frustbite:setup_web (section 9)
 │  │  ├─ lib/frustbite.dart        public exports
 │  │  ├─ lib/src/                  implementation (section 8)
 │  │  ├─ tool/                     build.dart, build_wasm.dart, generate_bindings.dart,
@@ -977,7 +979,9 @@ Web limitations:
 
 - no `fromFile`, only `fromMemory`;
 - `*Async` in the browser only defers the work, but still runs it on the main thread;
-- the user puts `frustbite.wasm` from the GitHub Release next to their site themselves.
+- the app has to serve `frustbite.wasm` next to its page: the package carries it
+  (`prebuilt/web/`), and `dart run frustbite:setup_web` copies it into the
+  app's `web/` (decision S-A).
 
 ---
 
@@ -1210,7 +1214,8 @@ Details that are easy to trip over (checked on the 0.0.4, 0.0.5 and 0.1.0 releas
   the example tag `frustbite-vX.Y.Z` in the README and `docs/content/04-webassembly.mdx`.
   A handy way to search (put in the previous version): `grep -rn "0\.1\.0" README.md docs packages native`.
   Do not touch history lines like "Editing (0.0.3)" and "stage 2 … 0.0.3" in the
-  ROADMAP.
+  ROADMAP, or "frustbite 0.2.0 and older have no `setup_web` command" in
+  `docs/content/04-webassembly.mdx`.
 - **Even if Rust did not change,** still bump the version in `native/Cargo.toml`.
   The preflight in `build_release.yaml` fails if the crate and
   pubspec versions differ. To update the lock file: `cd native && cargo update -p frustbite --offline`.
@@ -1218,8 +1223,8 @@ Details that are easy to trip over (checked on the 0.0.4, 0.0.5 and 0.1.0 releas
   the `is not empty` error). It is handy to take a new one, for example
   `../frustbite-stage-X.Y.Z`, and delete it after publishing.
 - **Before `pub publish`**, run `dart pub publish --dry-run` in this folder.
-  It should show `0 warnings`, and the archive is about 18 MB.
-- **The upload** of 18 MB takes about 30 seconds. Then pub.dev prints
+  It should show `0 warnings`, and the archive is about 26 MB.
+- **The upload** of 26 MB takes about 30 seconds. Then pub.dev prints
   `Successfully uploaded … it may take up-to 10 minutes`. To check that the
   version is out:
   `curl -s https://pub.dev/api/packages/frustbite | python3 -c "import sys,json; print(json.load(sys.stdin)['latest']['version'])"`.

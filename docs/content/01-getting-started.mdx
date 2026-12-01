@@ -20,6 +20,17 @@ is downloaded and no Rust toolchain is needed. The hook verifies each binary
 against a SHA-256 hash that ships in the package. The package and the binary
 must have the same ABI version, which the package checks at load time.
 
+**On the web**, one more step: from the root of your app, run
+
+```bash
+dart run frustbite:setup_web
+```
+
+It copies `frustbite.wasm` from the package into `web/`. Run it again after
+every frustbite upgrade, and call `await Frustbite.initialize()` before the
+first use. The command comes with the first release after 0.2.0; for 0.2.0
+and the details, see [WebAssembly](/webassembly).
+
 ## Platform requirements
 
 The prebuilt binaries target these minimum OS versions:
