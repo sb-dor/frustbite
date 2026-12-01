@@ -284,7 +284,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```toml
 [package]
 name = "frustbite"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 
 [lib]
@@ -627,7 +627,7 @@ hooks:
 ### 5.3. Что лежит в опубликованном пакете
 
 ```text
-frustbite-0.2.0 (на pub.dev)
+frustbite-0.2.1 (на pub.dev)
 ├─ lib/ hook/ bin/ …            Dart-код, hook и setup_web
 ├─ prebuilt/
 │  ├─ android-arm/libfrustbite.so
@@ -1230,8 +1230,9 @@ pub.dev могли бы попасть исходники, не совпадаю
   пример тега `frustbite-vX.Y.Z` в README и `docs/content/04-webassembly.mdx`.
   Удобно искать так (подставьте прежнюю версию): `grep -rn "0\.1\.0" README.md docs packages native`.
   Строки-история вроде «Editing (0.0.3)» и «stage 2 … 0.0.3» в ROADMAP и
-  «frustbite 0.2.0 and older have no `setup_web` command» в
-  `docs/content/04-webassembly.mdx` не трогайте.
+  «frustbite 0.2.0 and older have no `setup_web` command» и
+  «`setup_web` comes with frustbite 0.2.1» в `docs/content/04-webassembly.mdx`
+  и `docs/content/01-getting-started.mdx` не трогайте.
 - **Даже если Rust не менялся,** версию в `native/Cargo.toml` всё равно
   поднимаем. Preflight в `build_release.yaml` падает, если версии крейта и
   pubspec различаются. Обновить lock: `cd native && cargo update -p frustbite --offline`.

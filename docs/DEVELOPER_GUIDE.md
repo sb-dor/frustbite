@@ -283,7 +283,7 @@ on its own from `native/rust-toolchain.toml` as soon as you run `cargo` in the
 ```toml
 [package]
 name = "frustbite"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 
 [lib]
@@ -625,7 +625,7 @@ hooks:
 ### 5.3. What is in the published package
 
 ```text
-frustbite-0.2.0 (on pub.dev)
+frustbite-0.2.1 (on pub.dev)
 ├─ lib/ hook/ bin/ …            Dart code, the hook and setup_web
 ├─ prebuilt/
 │  ├─ android-arm/libfrustbite.so
@@ -1214,8 +1214,9 @@ Details that are easy to trip over (checked on the 0.0.4, 0.0.5 and 0.1.0 releas
   the example tag `frustbite-vX.Y.Z` in the README and `docs/content/04-webassembly.mdx`.
   A handy way to search (put in the previous version): `grep -rn "0\.1\.0" README.md docs packages native`.
   Do not touch history lines like "Editing (0.0.3)" and "stage 2 … 0.0.3" in the
-  ROADMAP, or "frustbite 0.2.0 and older have no `setup_web` command" in
-  `docs/content/04-webassembly.mdx`.
+  ROADMAP, or "frustbite 0.2.0 and older have no `setup_web` command" and
+  "`setup_web` comes with frustbite 0.2.1" in `docs/content/04-webassembly.mdx`
+  and `docs/content/01-getting-started.mdx`.
 - **Even if Rust did not change,** still bump the version in `native/Cargo.toml`.
   The preflight in `build_release.yaml` fails if the crate and
   pubspec versions differ. To update the lock file: `cd native && cargo update -p frustbite --offline`.

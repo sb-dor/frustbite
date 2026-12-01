@@ -1,4 +1,6 @@
-## Unreleased
+## 0.2.1
+
+Web setup. The native libraries and the ABI (version 4) are unchanged.
 
 - Web setup in one command: the package now carries `frustbite.wasm`
   (`prebuilt/web/`), and `dart run frustbite:setup_web` copies it into your

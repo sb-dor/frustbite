@@ -162,7 +162,7 @@ plays audio with `audioplayers`; frustbite itself has no dependency on it.
 
 ```yaml
 dependencies:
-  frustbite: ^0.2.0
+  frustbite: ^0.2.1
 ```
 
 The package carries the prebuilt native library for every native target (12
@@ -667,7 +667,7 @@ for the full table, including the rows where Frustbite is slower.
    `frustbite info|waveform|convert|trim` command line tool.
 5. **Publishing (done).** Releases with prebuilt binaries for all 12 native
    targets, and `frustbite.wasm` in the package (`dart run
-   frustbite:setup_web`) and on each GitHub Release.
+   frustbite:setup_web`, 0.2.1) and on each GitHub Release.
 
 ## License
 
