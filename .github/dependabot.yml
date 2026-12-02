@@ -64,6 +64,11 @@ updates:
     directory: /docs
     schedule:
       interval: weekly
+    ignore:
+      # Types must match the Node the docs run on (22 in CI and mise.toml).
+      # Bump the major together with node-version, by hand.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       npm-minor-patch:
         update-types: [minor, patch]
