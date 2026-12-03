@@ -7,7 +7,7 @@
 
 <img src="https://raw.githubusercontent.com/sb-dor/frustbite/main/packages/frustbite/doc/showcase.webp" alt="frustbite: the showcase app on iPhone in light and dark mode, with stream info, tags, cover art and a waveform, next to an editing example" width="100%">
 
-Read and edit audio from pure Dart: stream info, tags, cover art, waveforms and
+Read and edit audio in Dart and Flutter: stream info, tags, cover art, waveforms and
 decoded PCM; trim, join, mix, fade, normalize, resample and save as WAV, FLAC
 or Opus; write tags and cover art. A Rust crate does the work through FFI and
 Dart build hooks on native platforms and through WebAssembly on the web.

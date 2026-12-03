@@ -9,7 +9,7 @@
   <img src="packages/frustbite/doc/showcase.webp" alt="frustbite: the showcase app on iPhone in light and dark mode, with stream info, tags, cover art and a waveform, next to an editing example" width="100%">
 </p>
 
-**Read and edit audio from pure Dart: info, tags, cover art, waveforms, PCM,
+**Read and edit audio in Dart and Flutter: info, tags, cover art, waveforms, PCM,
 a lazy editing pipeline with WAV, FLAC and Opus output, and tag writing,
 powered by a Rust core through FFI and WebAssembly.**
 
