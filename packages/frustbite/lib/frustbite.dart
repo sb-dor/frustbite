@@ -1,4 +1,4 @@
-/// Pure-Dart audio library backed by Rust.
+/// Audio library for Dart and Flutter, backed by a Rust core.
 library;
 
 export 'src/audio_enums.dart'
