@@ -162,7 +162,7 @@ plays audio with `audioplayers`; frustbite itself has no dependency on it.
 
 ```yaml
 dependencies:
-  frustbite: ^0.2.1
+  frustbite: ^0.2.2
 ```
 
 The package carries the prebuilt native library for every native target (12
@@ -582,7 +582,7 @@ troubleshooting are in the
 
 A page cannot write files, so `saveWav` and `saveAs` throw `UnsupportedError`
 on the web. Their web counterparts, `downloadWav` and `downloadAs` (and the
-async forms), hand the result to the browser as a download:
+async forms, since 0.2.2), hand the result to the browser as a download:
 
 ```dart
 await audio
