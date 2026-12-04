@@ -96,6 +96,9 @@ A page cannot write files, so `saveWav` and `saveAs` throw `UnsupportedError`
 on the web. Use their web counterparts, which hand the result to the browser
 as a download:
 
+> `downloadWav` and `downloadAs` come with frustbite 0.2.2. With an older
+> version, take the bytes with `toWav` or `encode` and download them yourself.
+
 ```dart
 final audio = Frustbite.fromMemory(bytes);
 try {
@@ -191,7 +194,7 @@ You can also pass the module's bytes directly:
 **Without the command.** Download `frustbite.wasm` by hand from the
 [GitHub Release](https://github.com/sb-dor/frustbite/releases) of your exact
 version (tag `frustbite-v<version>`, for example
-[`frustbite-v0.2.1`](https://github.com/sb-dor/frustbite/releases/tag/frustbite-v0.2.1))
+[`frustbite-v0.2.2`](https://github.com/sb-dor/frustbite/releases/tag/frustbite-v0.2.2))
 and put it in `web/`. frustbite 0.2.0 and older have no `setup_web` command,
 so this is the way for them.
 
