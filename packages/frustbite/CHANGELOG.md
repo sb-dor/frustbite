@@ -1,9 +1,14 @@
 ## Unreleased
 
-- On the web, the `UnsupportedError` of `saveWav` and `saveAs` (and their
-  async forms) links the new "Save a file" section of the WebAssembly guide,
-  which shows how to download the bytes from `toWav` or `encode`: with
-  file_picker's `saveFile`, or with `package:web` and no plugin.
+- New `downloadWav` and `downloadAs` (and `downloadWavAsync`,
+  `downloadAsAsync`) on `Frustbite` and `AudioEdit`: the web counterparts of
+  `saveWav` and `saveAs`. They take a file name instead of a path and hand the
+  result to the browser as a download, with the media type of the format.
+  Web only: on other platforms they throw `UnsupportedError`. No new
+  dependency; the native libraries and the ABI are unchanged.
+- On the web, the `UnsupportedError` of `saveWav` and `saveAs` now points at
+  `downloadWav` and `downloadAs`. The WebAssembly guide has a new
+  "Save a file" section.
 
 ## 0.2.1
 

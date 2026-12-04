@@ -92,88 +92,65 @@ try {
 
 ## Save a file
 
-A page cannot write files, so `saveWav`, `saveAs` and `writeTagsToFile` throw
-`UnsupportedError` on the web. Take the bytes instead (`toWav`, `encode` or
-`writeTags`, or their async forms) and give them to the browser as a download.
-
-frustbite leaves this step to the app. A result can also be uploaded, played
-or kept in IndexedDB, and each app wants something else; the package stays
-without `package:web`.
-
-**With file_picker.** If your app already uses
-[file_picker](https://pub.dev/packages/file_picker), its `saveFile` downloads
-the bytes on the web and shows the system save dialog on other platforms:
+A page cannot write files, so `saveWav` and `saveAs` throw `UnsupportedError`
+on the web. Use their web counterparts, which hand the result to the browser
+as a download:
 
 ```dart
-final bytes = await audio
-    .edit()
-    .trim(end: const Duration(seconds: 30))
-    .toWavAsync();
-await FilePicker.saveFile(
-  fileName: 'clip.wav',
-  bytes: bytes,
-  mimeType: 'audio/wav',
-);
-```
-
-This is the file_picker 13.4 API.
-
-**Without a package.** Write the download yourself with
-[package:web](https://pub.dev/packages/web) (`flutter pub add web`), and keep
-the native version in a second file:
-
-```dart
-// lib/save_web.dart
-import 'dart:js_interop';
-import 'dart:typed_data';
-
-import 'package:web/web.dart' as web;
-
-Future<void> saveBytes(Uint8List bytes, String name) async {
-  final blob = web.Blob(
-    [bytes.toJS].toJS,
-    web.BlobPropertyBag(type: 'audio/wav'),
-  );
-  final url = web.URL.createObjectURL(blob);
-  web.HTMLAnchorElement()
-    ..href = url
-    ..download = name
-    ..click();
-  web.URL.revokeObjectURL(url);
+final audio = Frustbite.fromMemory(bytes);
+try {
+  await audio
+      .edit()
+      .trim(end: const Duration(seconds: 30))
+      .normalize()
+      .downloadWavAsync('clip.wav');
+} finally {
+  audio.dispose();
 }
 ```
 
+| Native | Web | Writes |
+| --- | --- | --- |
+| `saveWav(path)` | `downloadWav(fileName)` | WAV |
+| `saveAs(path, output)` | `downloadAs(fileName, output)` | WAV, FLAC or Opus, with `tags` and `cover` |
+
+Each has an async form (`downloadWavAsync`, `downloadAsAsync`), and both exist
+on `Frustbite` (the whole file) and on `AudioEdit` (the result of an edit).
+They take the same arguments as the save methods, with a file name in place of
+a path:
+
+- The name is used as given; no extension is added. `output.fileExtension`
+  gives the usual one: `'voice.${output.fileExtension}'`.
+- The browser decides where the file goes: usually its downloads folder, or a
+  place the user picks when the browser asks. It does not report whether the
+  user kept the file, so the call returns once the download is handed over.
+- The file has the media type of its format (`output.mimeType`): `audio/wav`,
+  `audio/flac`, `audio/ogg` or `audio/x-caf`.
+- An empty name throws `ArgumentError`, before anything is encoded. Other
+  errors are those of `toWav` and `encode`.
+- On other platforms they throw `UnsupportedError`, before any other check.
+
+**One code path for every platform.** Pick the call by platform; `kIsWeb`
+comes from Flutter (`package:flutter/foundation.dart`):
+
 ```dart
-// lib/save_io.dart
-import 'dart:io';
-import 'dart:typed_data';
-
-import 'package:path_provider/path_provider.dart';
-
-Future<void> saveBytes(Uint8List bytes, String name) async {
-  final dir = await getDownloadsDirectory();
-  await File('${dir!.path}/$name').writeAsBytes(bytes);
+final edit = audio.edit().normalize();
+if (kIsWeb) {
+  await edit.downloadWavAsync('song.wav');
+} else {
+  final dir = await getApplicationDocumentsDirectory(); // path_provider
+  await edit.saveWavAsync('${dir.path}/song.wav');
 }
 ```
 
-A conditional import picks the file for the platform, so the rest of the app
-calls one function:
+A sandboxed macOS app that writes to `getDownloadsDirectory()` needs the
+`com.apple.security.files.downloads.read-write` entitlement; after changing
+entitlements, rebuild the app (a hot restart keeps the old ones).
 
-```dart
-import 'save_io.dart' if (dart.library.js_interop) 'save_web.dart';
-
-final bytes = await audio.edit().normalize().toWavAsync();
-await saveBytes(bytes, 'song.wav');
-```
-
-The browser puts the file in its downloads folder, under the given name. Change
-`type` for other formats: `audio/flac` for FLAC, `audio/ogg` for Opus in Ogg.
-
-In `save_io.dart`, `getDownloadsDirectory()` fits desktop apps. A sandboxed
-macOS app also needs the `com.apple.security.files.downloads.read-write`
-entitlement, and a change of entitlements needs a full rebuild, not a hot
-restart. On Android and iOS, use a directory from path_provider that fits your
-app, or file_picker above.
+**Something other than a download.** To upload the result, play it or keep it
+in IndexedDB, take the bytes with `toWav` or `encode` instead. A plugin such
+as [file_picker](https://pub.dev/packages/file_picker) (`FilePicker.saveFile`)
+can save the same bytes on every platform, the web included.
 
 ## After upgrading frustbite
 
@@ -234,8 +211,8 @@ unconditionally. A failed load can be retried.
 - Use `fromMemory`. `fromFile` always throws `UnsupportedError` on the web
   because browsers do not expose file paths.
 - `saveWav`, `saveAs` and `writeTagsToFile` throw `UnsupportedError`; use
-  `toWav`, `encode` or `writeTags` and give the bytes to the browser (see
-  [Save a file](#save-a-file)). All
+  `downloadWav` or `downloadAs` (see [Save a file](#save-a-file)), or `toWav`,
+  `encode` or `writeTags` for the bytes. All
   sources of one edit must come from the same `Frustbite.initialize()` (see
   [Editing](/editing)).
 - The `*Async` methods (`waveformAsync`, `decodeAsync`, `renderAsync`, ...) only defer the work to a

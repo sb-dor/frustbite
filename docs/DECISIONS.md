@@ -560,18 +560,30 @@ own); loading it from a CDN by default (a third party in every page load).
 The release still carries `frustbite.wasm` for manual download. No ABI change.
 Status: adopted.
 
-### S-B. No download helper in the package; the guide shows how
+### S-B. Downloads on the web: `downloadWav` and `downloadAs`
 
-On the web, `saveWav`, `saveAs` and `writeTagsToFile` keep throwing
-`UnsupportedError`. A download is not audio work: an app may download the
-result, upload it, play it or keep it in IndexedDB, and a path means nothing to
-a browser, so making `saveWav` download there would give one call two meanings.
-A helper would also add `package:web` to the dependencies of every app.
+A page cannot write files, so `saveWav` and `saveAs` throw `UnsupportedError`
+on the web, and every web app had to write the same download code. The
+package now has their web counterparts, `downloadWav(fileName, {format})` and
+`downloadAs(fileName, output, {tags, cover})`, with async forms, on
+`Frustbite` and `AudioEdit`:
 
-Instead the WebAssembly guide has a "Save a file" section: file_picker's
-`saveFile` (downloads on the web, a save dialog elsewhere), and a `package:web`
-version with a conditional import. Both were tried in Chrome with a Flutter web
-build. The `UnsupportedError` of `saveWav` and `saveAs` links that section, and
-so do their doc comments. If apps keep writing the same helper, it can become a
-small separate package, as planned for a player. No ABI change.
-Status: adopted.
+- separate names, not `saveWav` downloading on the web: a download takes a
+  file name, not a path, the browser picks the folder, and nothing reports
+  whether the user kept the file, so one call with two meanings would mislead;
+- the file name is used as given, like the path of `saveAs`; an empty one is
+  an `ArgumentError` before anything is encoded. The media type is
+  `output.mimeType` (`audio/wav` for `downloadWav`);
+- on native platforms they throw `UnsupportedError` before any other check,
+  as `fromFile` does on the web;
+- the download is a `Blob`, an object URL and a click on an `<a download>`,
+  through `dart:js_interop` in `lib/src/web/download.dart`, so the package
+  takes no `package:web` dependency. The object URL is revoked after a minute,
+  not at once, since some browsers read the blob after the click returns;
+- browser tests replace the anchor click and check the name, the media type
+  and the bytes; the download was also tried for real in Chrome with a
+  Flutter web build.
+
+Considered and rejected: a guide only, with the code left to each app (every
+app writes the same 15 lines), and `saveWav` downloading on the web (above).
+No ABI change, no new dependency. Status: adopted.

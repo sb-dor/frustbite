@@ -334,8 +334,10 @@ Operations: `trim`, `gain`, `normalize`, `fadeIn`, `fadeOut`, `resample`,
 `mix`; `Frustbite.concat([...], crossfade: ...)` joins several sources, and
 `detectSilence()` finds the pauses. `toWav`/`saveWav` write 16-bit, 24-bit or
 32-bit float WAV, so `audio.toWav()` also converts any supported format to WAV.
-Every terminal has an async form (`renderAsync`, `toWavAsync`,
-`saveWavAsync`). Editing works in memory; see the
+On the web, `downloadWav` takes the place of `saveWav` (see
+[Saving on the web](#saving-on-the-web)). Every terminal has an async form
+(`renderAsync`, `toWavAsync`, `saveWavAsync`, `downloadWavAsync`). Editing
+works in memory; see the
 [Editing guide](https://sb-dor.github.io/frustbite/editing) for the semantics
 of each operation.
 
@@ -391,7 +393,8 @@ Notes:
 - Everything is encoded in memory, as with WAV. Streaming is planned.
 - The file has no tags unless you pass them: `tags:` and `cover:` (see
   [Tags](#tags)).
-- On the web, `saveAs` throws `UnsupportedError`; use `encode`.
+- On the web, `saveAs` throws `UnsupportedError`; use `downloadAs` (see
+  [Saving on the web](#saving-on-the-web)), or `encode` for the bytes.
 
 ### Ogg or CAF for Opus
 
@@ -575,12 +578,29 @@ locations (`--out` and `wasmUri`), manual download from the
 troubleshooting are in the
 [WebAssembly guide](https://sb-dor.github.io/frustbite/webassembly).
 
-`fromFile`, `saveWav`, `saveAs` and `writeTagsToFile` throw `UnsupportedError`
-on the web (use `toWav`, `encode` or `writeTags`). To let the user save the
-result, give the bytes to the browser as a download, for example with
-file_picker's `saveFile`; the
-[guide](https://sb-dor.github.io/frustbite/webassembly#save-a-file) has a
-version with `package:web` and no plugin. On pages whose CSP forbids
+### Saving on the web
+
+A page cannot write files, so `saveWav` and `saveAs` throw `UnsupportedError`
+on the web. Their web counterparts, `downloadWav` and `downloadAs` (and the
+async forms), hand the result to the browser as a download:
+
+```dart
+await audio
+    .edit()
+    .trim(end: const Duration(seconds: 30))
+    .downloadWavAsync('clip.wav'); // a file name, not a path
+await audio.downloadAsAsync('song.flac', const AudioOutput.flac());
+```
+
+The browser picks the folder (usually its downloads folder, or one the user
+chooses) and does not report whether the user kept the file. The methods
+exist on `Frustbite` and `AudioEdit` and throw `UnsupportedError` on other
+platforms, so pick the call by platform (`kIsWeb` in Flutter). For an upload
+or other use, take the bytes with `toWav` or `encode`. More in the
+[WebAssembly guide](https://sb-dor.github.io/frustbite/webassembly#save-a-file).
+
+`fromFile` and `writeTagsToFile` throw `UnsupportedError` on the web too (use
+`fromMemory` and `writeTags`). On pages whose CSP forbids
 `unsafe-eval`, a Rust panic inside wasm under dart2wasm escapes as a raw
 JavaScript error instead of `UnknownFrustbiteException`.
 

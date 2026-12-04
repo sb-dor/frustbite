@@ -6,6 +6,7 @@ import '../audio_pcm.dart';
 import '../audio_tags.dart';
 import '../silence_range.dart';
 import '../waveform.dart';
+import 'download.dart';
 import 'wasm_runtime.dart';
 
 /// Owns a handle (a wasm pointer) in the WASM instance that opened it. The
@@ -196,6 +197,13 @@ final class BackendAudio {
   static Future<void> writeFileAsync(String path, Uint8List bytes) =>
       throw UnsupportedError(_noSave);
 
+  /// A no-op: the web can download.
+  static void ensureDownloadSupported() {}
+
+  /// Hands [bytes] to the browser as a download named [fileName].
+  static void download(Uint8List bytes, String fileName, String mimeType) =>
+      downloadBytes(bytes, fileName, mimeType);
+
   /// Frees the handle; a no-op on a trapped instance.
   void dispose() {
     _finalizer.detach(this);
@@ -205,9 +213,8 @@ final class BackendAudio {
 
 const _noSave =
     'saveWav, saveAs and their async forms are unavailable on the web; use '
-    'toWav or encode and hand the bytes to the browser (a download or an '
-    'upload). How to download them: '
-    'https://sb-dor.github.io/frustbite/webassembly#save-a-file';
+    'downloadWav or downloadAs to let the user save the result, or toWav or '
+    'encode for the bytes';
 
 const _noTagFiles =
     'Frustbite.writeTagsToFile and writeTagsToFileAsync are unavailable on '

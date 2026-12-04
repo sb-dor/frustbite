@@ -286,6 +286,13 @@ final class BackendAudio implements ffi.Finalizable {
     }
   }
 
+  /// Throws [UnsupportedError]: a download is a browser feature.
+  static void ensureDownloadSupported() => throw UnsupportedError(_noDownload);
+
+  /// Throws [UnsupportedError]: a download is a browser feature.
+  static void download(Uint8List bytes, String fileName, String mimeType) =>
+      throw UnsupportedError(_noDownload);
+
   static List<int> _addresses(List<BackendAudio> sources) => [
     for (final source in sources) source.address,
   ];
@@ -614,3 +621,7 @@ Float32List _copyFloats(ffi.Pointer<ffi.Float> ptr, int len) {
     frustbite_free_f32(ptr, len);
   }
 }
+
+const _noDownload =
+    'downloadWav, downloadAs and their async forms are web only; use saveWav '
+    'or saveAs to write a file';

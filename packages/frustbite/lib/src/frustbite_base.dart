@@ -229,9 +229,8 @@ final class Frustbite {
 
   /// Writes the whole audio to [path] in [output]'s format, with [tags] and
   /// [cover] as for [encode]. Throws [FrustbiteIoException] when the file
-  /// cannot be written. On web it throws [UnsupportedError]; use [encode].
-  /// [Save a file](https://sb-dor.github.io/frustbite/webassembly#save-a-file)
-  /// shows how to download the bytes in a browser.
+  /// cannot be written. On web it throws [UnsupportedError]; use
+  /// [downloadAs] (or [encode] for the bytes).
   void saveAs(
     String path,
     AudioOutput output, {
@@ -246,6 +245,24 @@ final class Frustbite {
     AudioTags? tags,
     AudioCover? cover,
   }) => edit().saveAsAsync(path, output, tags: tags, cover: cover);
+
+  /// Lets the browser download the whole audio in [output]'s format as a
+  /// file named [fileName], with [tags] and [cover] as for [encode]. Web
+  /// only; see [AudioEdit.downloadAs].
+  void downloadAs(
+    String fileName,
+    AudioOutput output, {
+    AudioTags? tags,
+    AudioCover? cover,
+  }) => edit().downloadAs(fileName, output, tags: tags, cover: cover);
+
+  /// Like [downloadAs], encoding as [encodeAsync] does.
+  Future<void> downloadAsAsync(
+    String fileName,
+    AudioOutput output, {
+    AudioTags? tags,
+    AudioCover? cover,
+  }) => edit().downloadAsAsync(fileName, output, tags: tags, cover: cover);
 
   /// Returns [bytes] (a whole audio file) with its tags rewritten: the 11
   /// fields of [tags] are written exactly as given, so a null field is
@@ -417,9 +434,7 @@ final class Frustbite {
 
   /// Writes the whole audio to [path] as WAV. Throws [FrustbiteIoException]
   /// when the file cannot be written. On web it throws [UnsupportedError];
-  /// use [toWav].
-  /// [Save a file](https://sb-dor.github.io/frustbite/webassembly#save-a-file)
-  /// shows how to download the bytes in a browser.
+  /// use [downloadWav] (or [toWav] for the bytes).
   void saveWav(String path, {WavFormat format = WavFormat.pcm16}) =>
       edit().saveWav(path, format: format);
 
@@ -428,6 +443,17 @@ final class Frustbite {
     String path, {
     WavFormat format = WavFormat.pcm16,
   }) => edit().saveWavAsync(path, format: format);
+
+  /// Lets the browser download the whole audio as a WAV file in [format],
+  /// named [fileName]. Web only; see [AudioEdit.downloadWav].
+  void downloadWav(String fileName, {WavFormat format = WavFormat.pcm16}) =>
+      edit().downloadWav(fileName, format: format);
+
+  /// Like [downloadWav], encoding as [toWavAsync] does.
+  Future<void> downloadWavAsync(
+    String fileName, {
+    WavFormat format = WavFormat.pcm16,
+  }) => edit().downloadWavAsync(fileName, format: format);
 
   static int _silenceMs(double thresholdDb, Duration minDuration) {
     if (!thresholdDb.isFinite || thresholdDb > 0) {
