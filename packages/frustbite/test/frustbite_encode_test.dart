@@ -160,6 +160,22 @@ void main() {
     expect(const AudioOutput.flac(level: 9), isA<FlacOutput>());
   });
 
+  test('downloadAs is web only, before any other check', () async {
+    final tone = open('tone.wav');
+    expect(
+      () => tone.downloadAs('out.flac', const AudioOutput.flac()),
+      throwsUnsupportedError,
+    );
+    expect(
+      () => tone.edit().downloadAs('', const AudioOutput.flac(level: 9)),
+      throwsUnsupportedError,
+    );
+    await expectLater(
+      tone.downloadAsAsync('out.flac', const AudioOutput.flac()),
+      throwsUnsupportedError,
+    );
+  });
+
   test('wav output equals toWav', () {
     final tone = open('tone.wav');
     expect(

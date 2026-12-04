@@ -20,6 +20,56 @@ extension type _Response._(JSObject _) implements JSObject {
   external JSPromise<JSArrayBuffer> arrayBuffer();
 }
 
+@JS('Function')
+external JSFunction _jsFunction(String body);
+
+extension type _Download._(JSObject _) implements JSObject {
+  external String get name;
+  external String get type;
+  external JSArrayBuffer get bytes;
+}
+
+extension type _Downloads._(JSObject _) implements JSObject {
+  /// The downloads since the last call, oldest first.
+  external JSPromise<JSArray<_Download>> take();
+  external void restore();
+}
+
+/// Records every `<a download>` click instead of downloading, with the blob
+/// behind its object URL.
+_Downloads _captureDownloads() =>
+    _jsFunction(r"""
+      const blobs = new Map();
+      const create = URL.createObjectURL;
+      URL.createObjectURL = function (blob) {
+        const url = create.call(URL, blob);
+        blobs.set(url, blob);
+        return url;
+      };
+      let clicks = [];
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (!this.download) return click.call(this);
+        clicks.push({ name: this.download, blob: blobs.get(this.href) });
+      };
+      return {
+        take: async () => {
+          const taken = clicks;
+          clicks = [];
+          return Promise.all(taken.map(async (c) => ({
+            name: c.name,
+            type: c.blob.type,
+            bytes: await c.blob.arrayBuffer(),
+          })));
+        },
+        restore: () => {
+          URL.createObjectURL = create;
+          HTMLAnchorElement.prototype.click = click;
+        },
+      };
+    """).callAsFunction()
+        as _Downloads;
+
 /// Fetches a fixture relative to the test page (`dart test` serves `test/`).
 Future<Uint8List> fixture(String name) async {
   final response = await _fetch('fixtures/$name').toDart;
@@ -675,6 +725,93 @@ void main() {
           throwsA(isA<InvalidParameterException>()),
         );
       });
+    });
+
+    group('download', () {
+      late _Downloads downloads;
+      setUp(() {
+        downloads = _captureDownloads();
+        addTearDown(() => downloads.restore());
+      });
+
+      Future<List<_Download>> take() async =>
+          (await downloads.take().toDart).toDart;
+
+      test('downloadWav hands the WAV to the browser', () async {
+        final tone = open('tone.wav');
+        final edit = tone.edit().trim(end: const Duration(seconds: 1));
+        edit.downloadWav('clip.wav');
+        await edit.downloadWavAsync('float.wav', format: WavFormat.float32);
+        tone.downloadWav('whole');
+        final got = await take();
+        expect(
+          [for (final d in got) d.name],
+          ['clip.wav', 'float.wav', 'whole'],
+        );
+        expect([for (final d in got) d.type], everyElement('audio/wav'));
+        expect(got[0].bytes.toDart.asUint8List(), edit.toWav());
+        expect(
+          got[1].bytes.toDart.asUint8List(),
+          edit.toWav(format: WavFormat.float32),
+        );
+        expect(got[2].bytes.toDart.asUint8List(), tone.toWav());
+      });
+
+      test('downloadAs uses the output format and its media type', () async {
+        final tone = open('tone.wav');
+        const tags = AudioTags(title: 'Clip');
+        tone.downloadAs('clip.flac', const AudioOutput.flac(), tags: tags);
+        await tone.edit().toMono().downloadAsAsync(
+          'voice.ogg',
+          AudioOutput.opusVoice(),
+        );
+        await tone.downloadAsAsync(
+          'voice.caf',
+          AudioOutput.opusVoice(container: OpusContainer.caf),
+        );
+        final got = await take();
+        expect(
+          [for (final d in got) d.name],
+          ['clip.flac', 'voice.ogg', 'voice.caf'],
+        );
+        expect(
+          [for (final d in got) d.type],
+          ['audio/flac', 'audio/ogg', 'audio/x-caf'],
+        );
+        expect(
+          got[0].bytes.toDart.asUint8List(),
+          tone.encode(const AudioOutput.flac(), tags: tags),
+        );
+        final flac = Frustbite.fromMemory(got[0].bytes.toDart.asUint8List());
+        addTearDown(flac.dispose);
+        expect(flac.tags.title, 'Clip');
+        final ogg = Frustbite.fromMemory(got[1].bytes.toDart.asUint8List());
+        addTearDown(ogg.dispose);
+        expect(ogg.info.codec, AudioCodec.opus);
+        expect(ogg.info.channels, 1);
+      });
+
+      test(
+        'an empty name or a bad output throws; nothing is downloaded',
+        () async {
+          final tone = open('tone.wav');
+          expect(() => tone.downloadWav(''), throwsArgumentError);
+          await expectLater(tone.downloadWavAsync(''), throwsArgumentError);
+          expect(
+            () => tone.downloadAs('', const AudioOutput.flac()),
+            throwsArgumentError,
+          );
+          expect(
+            () => tone.downloadAs('x.flac', const AudioOutput.flac(level: 9)),
+            throwsArgumentError,
+          );
+          await expectLater(
+            tone.downloadAsAsync('x.flac', const AudioOutput.flac(level: 9)),
+            throwsArgumentError,
+          );
+          expect(await take(), isEmpty);
+        },
+      );
     });
 
     group('tag writing', () {

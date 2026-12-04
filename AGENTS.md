@@ -19,12 +19,12 @@ A pure-Dart audio library backed by a Rust crate through FFI and Dart build hook
   - `lib/src/bindings/bindings.dart`: generated `@Native` bindings; `lib/src/enums.dart`: generated shared enums.
   - `lib/src/abi.dart`: ABI constant (4) and check; `tool/generate_bindings.dart`: generator.
   - `lib/src/audio_edit.dart` (`part of` `frustbite_base.dart`): the lazy `AudioEdit` builder; it encodes the operations as JSON for `frustbite_render`/`frustbite_render_wav`/`frustbite_render_encoded`, then writes `tags`/`cover` with `frustbite_write_tags`. `lib/src/frustbite_base.dart` also holds `writeTags`/`writeTagsToFile` (and async forms); `lib/src/audio_tags.dart` builds and validates the tag request JSON. `lib/src/audio_output.dart`: `AudioOutput` (WAV, FLAC and Opus settings) for `encode`/`saveAs`.
-  - `lib/src/backend.dart`: picks `backend_native.dart` (FFI) or `web/backend_web.dart` + `web/wasm_runtime.dart` (`dart:js_interop` over `frustbite.wasm`); both expose the same `BackendAudio` surface.
+  - `lib/src/backend.dart`: picks `backend_native.dart` (FFI) or `web/backend_web.dart` + `web/wasm_runtime.dart` (`dart:js_interop` over `frustbite.wasm`); both expose the same `BackendAudio` surface. `web/download.dart` is the browser download behind `downloadWav`/`downloadAs` (decision S-B); the native backend throws `UnsupportedError` for it.
   - `tool/build_wasm.dart [--release-paths] [out.wasm]`: builds `frustbite.wasm` (release, `--locked`, `wasm32-unknown-unknown`) and copies it to the given path; `--release-paths` (the released CI build) remaps build machine paths like `tool/build.dart`.
   - `bin/setup_web.dart` (`dart run frustbite:setup_web [--out <path>]`, logic in `lib/src/setup_web.dart`): copies the package's `prebuilt/web/frustbite.wasm` into an app's `web/` after checking its SHA-256 (decision S-A). Web load errors in `web/wasm_runtime.dart` point at it.
   - `test/`: Dart tests; `test/fixtures/`: audio fixtures.
 - Root `pubspec.yaml`: pub workspace; `hooks.user_defines.frustbite.local_build: true` builds from source.
-- `docs/DECISIONS.md`: rulings R1-R27 (stage 1), D-A..D-L (distribution v2), E-A..E-H (editing), W-A..W-H (encoding) and T-A..T-K (tag writing) with status; `docs/ROADMAP.md`: stages 2-5 and open items. Add a decision there when you make one.
+- `docs/DECISIONS.md`: rulings R1-R27 (stage 1), D-A..D-L (distribution v2), E-A..E-H (editing), W-A..W-H (encoding) T-A..T-K (tag writing) and S-A..S-B (web setup and saving) with status; `docs/ROADMAP.md`: stages 2-5 and open items. Add a decision there when you make one.
 - `mise.toml`: optional task runner (`fmt`, `fmt:check`, `analyze`, `test`, `check`, `build:native`, `verify:native`, `stage`, `publish:check`) wrapping the commands below.
 
 ## Commands

@@ -241,7 +241,7 @@ final class AudioEdit {
   /// replacing any file there, with [tags] and [cover] as for [encode]. The
   /// extension of [path] is not looked at; see [AudioOutput.fileExtension].
   /// Throws [FrustbiteIoException] when the file cannot be written. On web it
-  /// throws [UnsupportedError]; use [encode].
+  /// throws [UnsupportedError]; use [downloadAs] (or [encode] for the bytes).
   void saveAs(
     String path,
     AudioOutput output, {
@@ -264,6 +264,54 @@ final class AudioEdit {
       path,
       await encodeAsync(output, tags: tags, cover: cover),
     );
+  }
+
+  /// Runs the edit and lets the browser download the result in [output]'s
+  /// format as a file named [fileName], with [tags] and [cover] as for
+  /// [encode]. [fileName] is a name, not a path, and is used as given: no
+  /// extension is added (see [AudioOutput.fileExtension]).
+  ///
+  /// Web only: on other platforms it throws [UnsupportedError] before any
+  /// other check; use [saveAs]. Throws [ArgumentError] when [fileName] is
+  /// empty, before anything is encoded, and the errors of [encode].
+  ///
+  /// The browser decides where the file goes (usually the Downloads folder,
+  /// or a place the user picks) and does not report whether the user kept
+  /// it, so this returns once the download is handed over.
+  void downloadAs(
+    String fileName,
+    AudioOutput output, {
+    AudioTags? tags,
+    AudioCover? cover,
+  }) {
+    _checkDownload(fileName);
+    BackendAudio.download(
+      encode(output, tags: tags, cover: cover),
+      fileName,
+      output.mimeType,
+    );
+  }
+
+  /// Like [downloadAs], encoding as [encodeAsync] does.
+  Future<void> downloadAsAsync(
+    String fileName,
+    AudioOutput output, {
+    AudioTags? tags,
+    AudioCover? cover,
+  }) async {
+    _checkDownload(fileName);
+    BackendAudio.download(
+      await encodeAsync(output, tags: tags, cover: cover),
+      fileName,
+      output.mimeType,
+    );
+  }
+
+  static void _checkDownload(String fileName) {
+    BackendAudio.ensureDownloadSupported();
+    if (fileName.isEmpty) {
+      throw ArgumentError.value(fileName, 'fileName', 'must not be empty');
+    }
   }
 
   /// The tag request for a save-time write, or null when [tags] and [cover]
@@ -303,7 +351,8 @@ final class AudioEdit {
 
   /// Runs the edit and writes the result to [path] as WAV, replacing any
   /// file there. Throws [FrustbiteIoException] when the file cannot be
-  /// written. On web it throws [UnsupportedError]; use [toWav].
+  /// written. On web it throws [UnsupportedError]; use [downloadWav] (or
+  /// [toWav] for the bytes).
   void saveWav(String path, {WavFormat format = WavFormat.pcm16}) {
     BackendAudio.ensureSaveSupported();
     BackendAudio.writeFile(path, toWav(format: format));
@@ -316,5 +365,34 @@ final class AudioEdit {
   }) async {
     BackendAudio.ensureSaveSupported();
     await BackendAudio.writeFileAsync(path, await toWavAsync(format: format));
+  }
+
+  /// Runs the edit and lets the browser download the result as a WAV file in
+  /// [format], named [fileName]. [fileName] is a name, not a path, and is
+  /// used as given: `.wav` is not added.
+  ///
+  /// Web only: on other platforms it throws [UnsupportedError] before any
+  /// other check; use [saveWav]. Throws [ArgumentError] when [fileName] is
+  /// empty, before anything is encoded.
+  ///
+  /// The browser decides where the file goes (usually the Downloads folder,
+  /// or a place the user picks) and does not report whether the user kept
+  /// it, so this returns once the download is handed over.
+  void downloadWav(String fileName, {WavFormat format = WavFormat.pcm16}) {
+    _checkDownload(fileName);
+    BackendAudio.download(toWav(format: format), fileName, 'audio/wav');
+  }
+
+  /// Like [downloadWav], encoding as [toWavAsync] does.
+  Future<void> downloadWavAsync(
+    String fileName, {
+    WavFormat format = WavFormat.pcm16,
+  }) async {
+    _checkDownload(fileName);
+    BackendAudio.download(
+      await toWavAsync(format: format),
+      fileName,
+      'audio/wav',
+    );
   }
 }

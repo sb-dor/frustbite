@@ -1,3 +1,15 @@
+## Unreleased
+
+- New `downloadWav` and `downloadAs` (and `downloadWavAsync`,
+  `downloadAsAsync`) on `Frustbite` and `AudioEdit`: the web counterparts of
+  `saveWav` and `saveAs`. They take a file name instead of a path and hand the
+  result to the browser as a download, with the media type of the format.
+  Web only: on other platforms they throw `UnsupportedError`. No new
+  dependency; the native libraries and the ABI are unchanged.
+- On the web, the `UnsupportedError` of `saveWav` and `saveAs` now points at
+  `downloadWav` and `downloadAs`. The WebAssembly guide has a new
+  "Save a file" section.
+
 ## 0.2.1
 
 Web setup. The native libraries and the ABI (version 4) are unchanged.

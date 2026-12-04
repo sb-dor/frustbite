@@ -90,6 +90,68 @@ try {
 }
 ```
 
+## Save a file
+
+A page cannot write files, so `saveWav` and `saveAs` throw `UnsupportedError`
+on the web. Use their web counterparts, which hand the result to the browser
+as a download:
+
+```dart
+final audio = Frustbite.fromMemory(bytes);
+try {
+  await audio
+      .edit()
+      .trim(end: const Duration(seconds: 30))
+      .normalize()
+      .downloadWavAsync('clip.wav');
+} finally {
+  audio.dispose();
+}
+```
+
+| Native | Web | Writes |
+| --- | --- | --- |
+| `saveWav(path)` | `downloadWav(fileName)` | WAV |
+| `saveAs(path, output)` | `downloadAs(fileName, output)` | WAV, FLAC or Opus, with `tags` and `cover` |
+
+Each has an async form (`downloadWavAsync`, `downloadAsAsync`), and both exist
+on `Frustbite` (the whole file) and on `AudioEdit` (the result of an edit).
+They take the same arguments as the save methods, with a file name in place of
+a path:
+
+- The name is used as given; no extension is added. `output.fileExtension`
+  gives the usual one: `'voice.${output.fileExtension}'`.
+- The browser decides where the file goes: usually its downloads folder, or a
+  place the user picks when the browser asks. It does not report whether the
+  user kept the file, so the call returns once the download is handed over.
+- The file has the media type of its format (`output.mimeType`): `audio/wav`,
+  `audio/flac`, `audio/ogg` or `audio/x-caf`.
+- An empty name throws `ArgumentError`, before anything is encoded. Other
+  errors are those of `toWav` and `encode`.
+- On other platforms they throw `UnsupportedError`, before any other check.
+
+**One code path for every platform.** Pick the call by platform; `kIsWeb`
+comes from Flutter (`package:flutter/foundation.dart`):
+
+```dart
+final edit = audio.edit().normalize();
+if (kIsWeb) {
+  await edit.downloadWavAsync('song.wav');
+} else {
+  final dir = await getApplicationDocumentsDirectory(); // path_provider
+  await edit.saveWavAsync('${dir.path}/song.wav');
+}
+```
+
+A sandboxed macOS app that writes to `getDownloadsDirectory()` needs the
+`com.apple.security.files.downloads.read-write` entitlement; after changing
+entitlements, rebuild the app (a hot restart keeps the old ones).
+
+**Something other than a download.** To upload the result, play it or keep it
+in IndexedDB, take the bytes with `toWav` or `encode` instead. A plugin such
+as [file_picker](https://pub.dev/packages/file_picker) (`FilePicker.saveFile`)
+can save the same bytes on every platform, the web included.
+
 ## After upgrading frustbite
 
 Run `dart run frustbite:setup_web` again. The module must come from the same
@@ -149,7 +211,8 @@ unconditionally. A failed load can be retried.
 - Use `fromMemory`. `fromFile` always throws `UnsupportedError` on the web
   because browsers do not expose file paths.
 - `saveWav`, `saveAs` and `writeTagsToFile` throw `UnsupportedError`; use
-  `toWav`, `encode` or `writeTags` and give the bytes to the browser. All
+  `downloadWav` or `downloadAs` (see [Save a file](#save-a-file)), or `toWav`,
+  `encode` or `writeTags` for the bytes. All
   sources of one edit must come from the same `Frustbite.initialize()` (see
   [Editing](/editing)).
 - The `*Async` methods (`waveformAsync`, `decodeAsync`, `renderAsync`, ...) only defer the work to a

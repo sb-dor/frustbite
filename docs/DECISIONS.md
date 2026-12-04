@@ -559,3 +559,31 @@ module in the Dart code (about 4.5 MB more JavaScript, not cacheable on its
 own); loading it from a CDN by default (a third party in every page load).
 The release still carries `frustbite.wasm` for manual download. No ABI change.
 Status: adopted.
+
+### S-B. Downloads on the web: `downloadWav` and `downloadAs`
+
+A page cannot write files, so `saveWav` and `saveAs` throw `UnsupportedError`
+on the web, and every web app had to write the same download code. The
+package now has their web counterparts, `downloadWav(fileName, {format})` and
+`downloadAs(fileName, output, {tags, cover})`, with async forms, on
+`Frustbite` and `AudioEdit`:
+
+- separate names, not `saveWav` downloading on the web: a download takes a
+  file name, not a path, the browser picks the folder, and nothing reports
+  whether the user kept the file, so one call with two meanings would mislead;
+- the file name is used as given, like the path of `saveAs`; an empty one is
+  an `ArgumentError` before anything is encoded. The media type is
+  `output.mimeType` (`audio/wav` for `downloadWav`);
+- on native platforms they throw `UnsupportedError` before any other check,
+  as `fromFile` does on the web;
+- the download is a `Blob`, an object URL and a click on an `<a download>`,
+  through `dart:js_interop` in `lib/src/web/download.dart`, so the package
+  takes no `package:web` dependency. The object URL is revoked after a minute,
+  not at once, since some browsers read the blob after the click returns;
+- browser tests replace the anchor click and check the name, the media type
+  and the bytes; the download was also tried for real in Chrome with a
+  Flutter web build.
+
+Considered and rejected: a guide only, with the code left to each app (every
+app writes the same 15 lines), and `saveWav` downloading on the web (above).
+No ABI change, no new dependency. Status: adopted.

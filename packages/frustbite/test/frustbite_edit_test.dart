@@ -167,6 +167,13 @@ void main() {
     );
   });
 
+  test('downloadWav is web only, before any other check', () async {
+    final tone = open('tone.wav');
+    expect(() => tone.downloadWav('out.wav'), throwsUnsupportedError);
+    expect(() => tone.edit().downloadWav(''), throwsUnsupportedError);
+    await expectLater(tone.downloadWavAsync('out.wav'), throwsUnsupportedError);
+  });
+
   test('async forms match the sync ones', () async {
     final tone = open('tone.wav');
     final edit = tone.edit().toMono().trim(end: const Duration(seconds: 1));

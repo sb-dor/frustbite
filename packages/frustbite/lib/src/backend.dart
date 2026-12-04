@@ -44,6 +44,9 @@
 //   static void ensureSaveSupported();
 //   static void writeFile(String path, Uint8List bytes);
 //   static Future<void> writeFileAsync(String path, Uint8List bytes);
+//   // Native: throw UnsupportedError. Web: a download through an <a download>.
+//   static void ensureDownloadSupported();
+//   static void download(Uint8List bytes, String fileName, String mimeType);
 //   void dispose();
 // }
 // ```

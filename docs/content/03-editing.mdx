@@ -33,9 +33,11 @@ try {
 | `saveWav(path, format: ...)` | Writes the result to a WAV file. Native only. |
 | `encode(output)` | The result as the bytes of a WAV, FLAC or Opus file. See [Encoding](#encoding). |
 | `saveAs(path, output)` | Writes the result to a WAV, FLAC or Opus file. Native only. |
+| `downloadWav(fileName, format: ...)` | Lets the browser download the result as a WAV file. Web only. |
+| `downloadAs(fileName, output)` | Lets the browser download the result as a WAV, FLAC or Opus file. Web only. |
 
 Each one has an async form (`renderAsync`, `toWavAsync`, `saveWavAsync`,
-`encodeAsync`, `saveAsAsync`) that
+`encodeAsync`, `saveAsAsync`, `downloadWavAsync`, `downloadAsAsync`) that
 runs on a background isolate. None of the sources in the chain can be disposed
 while an async call runs.
 
@@ -259,8 +261,10 @@ for large files is planned for a later stage. `detectSilence` already streams.
 On the web, editing works the same way through `frustbite.wasm`, with three
 differences:
 
-- `saveWav` and `saveAs` throw `UnsupportedError`. Use `toWav` or `encode` and
-  hand the bytes to the browser, as a download or an upload.
+- `saveWav` and `saveAs` throw `UnsupportedError`. Use `downloadWav` or
+  `downloadAs` to let the user save the result (see
+  [Save a file](/webassembly#save-a-file)), or `toWav` and `encode` for the
+  bytes, for example to upload them.
 - The async forms run on the main thread in a later event-loop turn.
 - All sources in one chain must be opened after the same
   `Frustbite.initialize()`.
