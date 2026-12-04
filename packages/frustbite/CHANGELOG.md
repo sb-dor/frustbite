@@ -1,3 +1,10 @@
+## Unreleased
+
+- On the web, the `UnsupportedError` of `saveWav` and `saveAs` (and their
+  async forms) links the new "Save a file" section of the WebAssembly guide,
+  which shows how to download the bytes from `toWav` or `encode`: with
+  file_picker's `saveFile`, or with `package:web` and no plugin.
+
 ## 0.2.1
 
 Web setup. The native libraries and the ABI (version 4) are unchanged.

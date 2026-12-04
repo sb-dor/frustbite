@@ -559,3 +559,19 @@ module in the Dart code (about 4.5 MB more JavaScript, not cacheable on its
 own); loading it from a CDN by default (a third party in every page load).
 The release still carries `frustbite.wasm` for manual download. No ABI change.
 Status: adopted.
+
+### S-B. No download helper in the package; the guide shows how
+
+On the web, `saveWav`, `saveAs` and `writeTagsToFile` keep throwing
+`UnsupportedError`. A download is not audio work: an app may download the
+result, upload it, play it or keep it in IndexedDB, and a path means nothing to
+a browser, so making `saveWav` download there would give one call two meanings.
+A helper would also add `package:web` to the dependencies of every app.
+
+Instead the WebAssembly guide has a "Save a file" section: file_picker's
+`saveFile` (downloads on the web, a save dialog elsewhere), and a `package:web`
+version with a conditional import. Both were tried in Chrome with a Flutter web
+build. The `UnsupportedError` of `saveWav` and `saveAs` links that section, and
+so do their doc comments. If apps keep writing the same helper, it can become a
+small separate package, as planned for a player. No ABI change.
+Status: adopted.

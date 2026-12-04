@@ -230,6 +230,8 @@ final class Frustbite {
   /// Writes the whole audio to [path] in [output]'s format, with [tags] and
   /// [cover] as for [encode]. Throws [FrustbiteIoException] when the file
   /// cannot be written. On web it throws [UnsupportedError]; use [encode].
+  /// [Save a file](https://sb-dor.github.io/frustbite/webassembly#save-a-file)
+  /// shows how to download the bytes in a browser.
   void saveAs(
     String path,
     AudioOutput output, {
@@ -416,6 +418,8 @@ final class Frustbite {
   /// Writes the whole audio to [path] as WAV. Throws [FrustbiteIoException]
   /// when the file cannot be written. On web it throws [UnsupportedError];
   /// use [toWav].
+  /// [Save a file](https://sb-dor.github.io/frustbite/webassembly#save-a-file)
+  /// shows how to download the bytes in a browser.
   void saveWav(String path, {WavFormat format = WavFormat.pcm16}) =>
       edit().saveWav(path, format: format);
 

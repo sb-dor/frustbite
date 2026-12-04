@@ -24,7 +24,7 @@ A pure-Dart audio library backed by a Rust crate through FFI and Dart build hook
   - `bin/setup_web.dart` (`dart run frustbite:setup_web [--out <path>]`, logic in `lib/src/setup_web.dart`): copies the package's `prebuilt/web/frustbite.wasm` into an app's `web/` after checking its SHA-256 (decision S-A). Web load errors in `web/wasm_runtime.dart` point at it.
   - `test/`: Dart tests; `test/fixtures/`: audio fixtures.
 - Root `pubspec.yaml`: pub workspace; `hooks.user_defines.frustbite.local_build: true` builds from source.
-- `docs/DECISIONS.md`: rulings R1-R27 (stage 1), D-A..D-L (distribution v2), E-A..E-H (editing), W-A..W-H (encoding) and T-A..T-K (tag writing) with status; `docs/ROADMAP.md`: stages 2-5 and open items. Add a decision there when you make one.
+- `docs/DECISIONS.md`: rulings R1-R27 (stage 1), D-A..D-L (distribution v2), E-A..E-H (editing), W-A..W-H (encoding) T-A..T-K (tag writing) and S-A..S-B (web setup and saving) with status; `docs/ROADMAP.md`: stages 2-5 and open items. Add a decision there when you make one.
 - `mise.toml`: optional task runner (`fmt`, `fmt:check`, `analyze`, `test`, `check`, `build:native`, `verify:native`, `stage`, `publish:check`) wrapping the commands below.
 
 ## Commands

@@ -576,7 +576,11 @@ troubleshooting are in the
 [WebAssembly guide](https://sb-dor.github.io/frustbite/webassembly).
 
 `fromFile`, `saveWav`, `saveAs` and `writeTagsToFile` throw `UnsupportedError`
-on the web (use `toWav`, `encode` or `writeTags`). On pages whose CSP forbids
+on the web (use `toWav`, `encode` or `writeTags`). To let the user save the
+result, give the bytes to the browser as a download, for example with
+file_picker's `saveFile`; the
+[guide](https://sb-dor.github.io/frustbite/webassembly#save-a-file) has a
+version with `package:web` and no plugin. On pages whose CSP forbids
 `unsafe-eval`, a Rust panic inside wasm under dart2wasm escapes as a raw
 JavaScript error instead of `UnknownFrustbiteException`.
 

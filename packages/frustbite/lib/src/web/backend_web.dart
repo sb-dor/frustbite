@@ -205,8 +205,9 @@ final class BackendAudio {
 
 const _noSave =
     'saveWav, saveAs and their async forms are unavailable on the web; use '
-    'toWav or encode and hand the bytes to the '
-    'browser (a download or an upload)';
+    'toWav or encode and hand the bytes to the browser (a download or an '
+    'upload). How to download them: '
+    'https://sb-dor.github.io/frustbite/webassembly#save-a-file';
 
 const _noTagFiles =
     'Frustbite.writeTagsToFile and writeTagsToFileAsync are unavailable on '

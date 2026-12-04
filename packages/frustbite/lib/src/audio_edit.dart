@@ -242,6 +242,8 @@ final class AudioEdit {
   /// extension of [path] is not looked at; see [AudioOutput.fileExtension].
   /// Throws [FrustbiteIoException] when the file cannot be written. On web it
   /// throws [UnsupportedError]; use [encode].
+  /// [Save a file](https://sb-dor.github.io/frustbite/webassembly#save-a-file)
+  /// shows how to download the bytes in a browser.
   void saveAs(
     String path,
     AudioOutput output, {
@@ -304,6 +306,8 @@ final class AudioEdit {
   /// Runs the edit and writes the result to [path] as WAV, replacing any
   /// file there. Throws [FrustbiteIoException] when the file cannot be
   /// written. On web it throws [UnsupportedError]; use [toWav].
+  /// [Save a file](https://sb-dor.github.io/frustbite/webassembly#save-a-file)
+  /// shows how to download the bytes in a browser.
   void saveWav(String path, {WavFormat format = WavFormat.pcm16}) {
     BackendAudio.ensureSaveSupported();
     BackendAudio.writeFile(path, toWav(format: format));
