@@ -8,12 +8,12 @@
     "docs:validate": "blume validate"
   },
   "dependencies": {
-    "blume": "2.2.7"
+    "blume": "2.3.0"
   },
   "engines": {
     "node": ">=22.12"
   },
   "devDependencies": {
-    "@types/node": "22.20.7"
+    "@types/node": "22.20.8"
   }
 }
